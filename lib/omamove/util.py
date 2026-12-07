@@ -20,7 +20,7 @@ OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like
@@ -81,7 +81,7 @@ def have(cmd):
 # ------------------------------------------------------------------- output
 
 TTY = sys.stdout.isatty()
-COLORS = {"red": 31, "green": 32, "yellow": 33, "dim": 2, "bold": 1}
+COLORS = {"red": 31, "green": 32, "yellow": 33, "accent": 34, "dim": 2, "bold": 1}
 
 
 def paint(text, color):

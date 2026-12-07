@@ -9,7 +9,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import apply, capture, facts, pair, plan, util
+from . import apply, capture, facts, pair, plan, progress, util
 from .util import Fail, call, clean, collapse, paint, say, warn
 
 STAYS = "passwords, SSH keys, logins, browser data (bookmarks, history, extension settings) and your documents"
@@ -49,13 +49,6 @@ def ask(prompt, placeholder=""):
 
 def mib(n):
     return f"{n / 1048576:.1f} MB"
-
-
-def progress(label):
-    def show(done, total):
-        if util.TTY:
-            print(f"\r  {label} {100 * done // max(1, total):3d}%  ({mib(done)} of {mib(total)})", end="", flush=True)
-    return show
 
 
 def link_cli():
@@ -175,9 +168,7 @@ def cmd_send(a):
                    "or carry the setup in a file: omamove send --file setup.tar.gz")
     with tempfile.TemporaryDirectory(dir=util.DATA_DIR / "tmp") as tmp:
         bundle = pair.pack(manifest, files, Path(tmp) / "setup.tar.gz")
-        got = pair.send(host, fp, secret, bundle, me, facts.collect(local), progress("Sending…"))
-    if util.TTY:
-        print()
+        got = pair.send(host, fp, secret, bundle, me, facts.collect(local), progress.transfer("Sending  "))
     remember(got["name"], "sent", got["facts"])
     say(f"\n{paint('✓', 'green')} Sent to {got['name']}.")
     say("  Finish there: it shows what will change and asks once before it starts.")
@@ -264,14 +255,12 @@ def cmd_receive(a):
                 if mine:
                     say(paint(f"  If it asks for this computer's address: {' or '.join(mine)}", "dim"))
                 say(paint("  Waiting… it stops by itself after 15 minutes. Ctrl+C cancels.", "dim"))
-                got = pair.receive(work, cert, key, secret, me, facts.collect(local), progress("Receiving…"))
+                got = pair.receive(work, cert, key, secret, me, facts.collect(local), progress.transfer("Receiving"))
             except KeyboardInterrupt:
                 raise Fail("cancelled; nothing was changed")
             finally:
                 if opened:
                     pair.close_firewall()
-            if util.TTY:
-                print()
             bundle, sender_facts = got["bundle"], got["facts"]
 
         src = pair.unpack(bundle, work / "setup")

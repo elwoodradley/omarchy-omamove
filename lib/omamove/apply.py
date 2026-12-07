@@ -6,7 +6,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from . import capture, util
+from . import capture, progress, util
 from .capture import read_file
 from .util import call, collapse, paint, run, say
 
@@ -44,6 +44,7 @@ class Run:
         self.journal = {"when": self.stamp, "from": setup.get("from", ""), "actions": []}
         self.failed = []
         self.theme_files = 0
+        self.theme_names = set()
         self._n = 0
 
     def log(self, **action):
@@ -101,6 +102,7 @@ class Run:
             self.log(type="file", path=str(dest), backup=backup, mode=old_mode)
         if ok and res["section"] == "omarchy":
             self.theme_files += 1          # a theme is many images; one line for all of them, below
+            self.theme_names.add(Path(item["path"]).parts[4] if len(Path(item["path"]).parts) > 5 else "")
             return True
         self.step(item["path"], ok)
 
@@ -130,16 +132,26 @@ class Run:
             self.log(type="file", path=str(util.SHELL_JSON), backup=backup, mode=mode)
         self.step("bar layout", ok)
 
-    def theme_git(self, res):
-        """Fetch a theme from the same git address the other computer got it from. It is not switched to."""
-        slug, url = res["name"], res["item"]["url"]
-        dest = util.THEMES_DIR / slug
-        ok = (util.THEME_RE.match(slug) is not None and not dest.exists()
-              and (not util.have("omarchy-git-url-check") or call(["omarchy-git-url-check", url]) == 0)
-              and run(["git", "clone", "--quiet", "--depth", "1", "--", url, str(dest)], timeout=600)[0] == 0)
-        if ok:
-            self.log(type="theme", slug=slug)
-        self.step(f"theme {slug}", ok)
+    def themes(self, todo):
+        """Fetch themes from the same git addresses the other computer got them from. None is switched to."""
+        jobs = []
+        for t in todo:
+            slug, url = t["name"], t["item"]["url"]
+            dest = util.THEMES_DIR / slug
+            if (util.THEME_RE.match(slug) and not dest.exists()
+                    and (not util.have("omarchy-git-url-check") or run(["omarchy-git-url-check", url])[0] == 0)):
+                jobs.append((slug, url, dest))
+            else:
+                self.step(f"theme {slug} (its address was refused)", False)
+        if not jobs:
+            return
+        say(paint(f"\nDownloading {len(jobs)} themes", "bold"))
+        util.THEMES_DIR.mkdir(parents=True, exist_ok=True)
+        for slug, ok in progress.clone_all("Themes", jobs).items():
+            if ok:
+                self.log(type="theme", slug=slug)
+            else:
+                self.failed.append(f"theme {slug}")
 
     def default(self, res):
         what, value = res["name"], res["item"]["value"]
@@ -225,18 +237,19 @@ def run_plan(todo, src, local, setup):
     r.packages([t["name"] for t in by("pkg.aur")], aur=True)
     # look goes last, after a theme's files; default apps and the shell after the apps they name are installed
     r.extensions(by("extension"))
-    rest = by("plugin") + by("theme.git") + by("file") + by("default") + by("shell") + by("bar") + by("theme") + by("font")
+    r.themes(by("theme.git"))
+    rest = by("plugin") + by("file") + by("default") + by("shell") + by("bar") + by("theme") + by("font")
     if rest:
         say(paint("\nPlugins, config and look", "bold"))
     for t in rest:
         kind = t["item"]["kind"]
-        if kind not in ("file", "plugin", "theme.git") and r.theme_files:
-            r.step(f"theme files ({r.theme_files})", True)
+        if kind not in ("file", "plugin") and r.theme_files:
+            r.step(f"{len(r.theme_names)} themes copied", True)
             r.theme_files = 0
         {"plugin": r.plugin, "file": r.file, "bar": r.bar, "theme": r.look, "font": r.look,
-         "theme.git": r.theme_git, "default": r.default, "shell": r.shell}[kind](t)
+         "default": r.default, "shell": r.shell}[kind](t)
     if r.theme_files:
-        r.step(f"theme files ({r.theme_files})", True)
+        r.step(f"{len(r.theme_names)} themes copied", True)
     r.log(type="end", failed=r.failed)
     return r
 
