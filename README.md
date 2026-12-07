@@ -101,8 +101,27 @@ were added if you want those gone too.
 | Different networks otherwise | The sender asks for the new computer's address, which is shown under the code (or `omamove send --host <address>`) |
 | No network at all | `omamove send --file setup.tar.gz`, carry the file over, then `omamove receive --file setup.tar.gz` |
 
-A setup file is not encrypted or signed: keep it to yourself and only receive
-one you made.
+A setup file is not encrypted or signed: keep it to yourself.
+
+### Trying someone else's setup
+
+A setup installs apps and replaces shell and desktop config, so applying a
+stranger's is like running a stranger's install script. Look first:
+
+```bash
+omamove review their-setup.tar.gz
+```
+
+lists every app (AUR ones separately), every plugin and theme with the address
+it comes from, every browser extension, every file, and the lines in those
+files that fetch or run something. It changes nothing. It also writes the
+whole thing to a folder with a ready-made prompt, so you can ask your coding
+agent for a second opinion. The same choice, "Look closer first", is offered
+before Apply whenever you receive a setup.
+
+Start that agent the ordinary way, where it asks before running anything, and
+treat its answer as advice: an agent can miss things, and a hostile setup can
+try to talk it round.
 
 ### Options
 

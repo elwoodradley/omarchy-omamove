@@ -9,7 +9,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import apply, capture, facts, pair, plan, progress, util
+from . import apply, capture, facts, pair, plan, progress, review, util
 from .util import Fail, call, clean, collapse, paint, say, warn
 
 STAYS = "passwords, SSH keys, logins, browser data (bookmarks, history, extension settings) and your documents"
@@ -262,6 +262,78 @@ def summarize(results, setup, local):
             say(paint(f"  · {clean(r['name'], 80)}: {r['detail']}", "dim"))
 
 
+def choose(header, options):
+    """One of `options`, or '' when cancelled."""
+    try:
+        if util.have("gum"):
+            p = subprocess.run(["gum", "choose", "--header", header] + options, stdout=subprocess.PIPE, text=True, env=util._env())
+            return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() in options else ""
+        for i, o in enumerate(options, 1):
+            say(f"  {i}. {o}")
+        n = input(f"{header} [1-{len(options)}] ").strip()
+        return options[int(n) - 1] if n.isdigit() and 1 <= int(n) <= len(options) else ""
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def copy_text(text):
+    """Put text on the clipboard. wl-copy stays behind to serve it, so it must not hold our pipes."""
+    if not util.have("wl-copy"):
+        return False
+    try:
+        p = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=util._env())
+        p.communicate(text.encode(), timeout=5)
+        return p.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def look_closely(setup, results, src):
+    """Lay the whole setup out, and prepare it for a coding agent to read."""
+    sections = review.inventory(setup, results, src)
+    review.show(setup, sections)
+    folder = review.write_pack(setup, sections, src)
+    say(paint("\nWant a second opinion from your coding agent?", "bold"))
+    say(f"  Everything above, and the files themselves, are in:\n    {folder}")
+    copied = copy_text(review.PROMPT)
+    say("  A prompt asking for a careful review is " + ("on your clipboard, and " if copied else "") + f"saved as PROMPT.txt there.")
+    say("  Open your agent in that folder yourself and paste it, for example:  cd " + str(folder) + " && claude")
+    say(paint("  Start the agent the normal way, where it asks before running anything. The Omarchy agent shortcut lets\n"
+              "  an agent act without asking, which is the wrong setting for reading a stranger's files.", "yellow"))
+    say(paint("  An agent's verdict is advice from a careful reader, not a guarantee. If it is unsure, do not apply.", "dim"))
+
+
+def decide(setup, results, src):
+    """Apply, or look closer first. True means go ahead."""
+    APPLY, LOOK, CANCEL = "Apply", "Look closer first (for a setup that is not from your own computer)", "Cancel"
+    say()
+    while True:
+        answer = choose("Apply this to this computer?", [APPLY, LOOK, CANCEL])
+        if answer == APPLY:
+            return True
+        if answer != LOOK:
+            return False
+        look_closely(setup, results, src)
+        say()
+
+
+def cmd_review(a):
+    """Describe a setup file completely, without changing this computer."""
+    local = capture.Local()
+    bundle = Path(a.file).expanduser()
+    if not bundle.is_file():
+        raise Fail(f"{bundle}: no such file")
+    (util.DATA_DIR / "tmp").mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="review-", dir=util.DATA_DIR / "tmp") as work:
+        src = pair.unpack(bundle, Path(work) / "setup")
+        setup = capture.load_setup(src)
+        results = plan.build(setup, local)
+        summarize(results, setup, local)
+        look_closely(setup, results, src)
+    say(f"\nNothing was changed. To apply it: omamove receive --file {bundle}")
+    return 0
+
+
 def cmd_receive(a):
     local = capture.Local()
     me = util.machine_name()
@@ -316,7 +388,7 @@ def cmd_receive(a):
         if not todo:
             say(f"\n{paint('✓', 'green')} This computer already matches {setup['from']}. Nothing to do.")
             return 0
-        if not a.yes and not confirm("\nApply this to this computer?"):
+        if not a.yes and not decide(setup, results, src):
             raise Fail("cancelled; nothing was changed")
         say(paint("\n  Apps and themes download now; this is the long part. Omarchy asks about each third-party plugin.", "dim"))
         r = apply.run_plan(todo, src, local, setup)
@@ -380,6 +452,10 @@ def main(argv=None):
     s.add_argument("--file", metavar="IN.tar.gz", help="read the setup from a file made with `omamove send --file`")
     s.add_argument("--yes", action="store_true", help="apply without asking")
     s.set_defaults(fn=cmd_receive)
+
+    s = sub.add_parser("review", help="list everything in a setup file, and prepare it for a coding agent to check")
+    s.add_argument("file", metavar="SETUP.tar.gz")
+    s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("undo", help="put back the config files the last received setup changed")
     s.add_argument("--yes", action="store_true")

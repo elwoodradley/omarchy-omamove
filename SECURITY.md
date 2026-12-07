@@ -101,6 +101,15 @@ signed. Anyone who can read it sees your config and app list, and anyone who
 can change it before `omamove receive --file` decides what is installed on the
 new computer. Carry it yourself, and do not receive a file you did not make.
 
+## Looking closer
+
+`omamove review FILE`, and "Look closer first" before Apply, print everything a
+setup would do and point at config lines that fetch or run something. They also
+prepare a folder and a prompt for a coding agent. omamove never starts the
+agent itself: Omarchy's agent shortcut runs agents without permission prompts,
+and files written by a stranger can contain instructions aimed at an agent.
+The review folder holds copies to read, with no execute permission.
+
 ## What these checks do not promise
 
 A setup you accept can still run code as you: that is what installing apps and
