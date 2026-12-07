@@ -13,7 +13,9 @@ from pathlib import Path
 TMP = tempfile.mkdtemp(prefix="omamove-test-")
 HOME = Path(TMP) / "home"
 HOME.mkdir()
-os.environ.update(HOME=str(HOME), OMAMOVE_DATA=str(Path(TMP) / "data"), OMAMOVE_CONFIG=str(Path(TMP) / "cfg"),
+STOCK = Path(TMP) / "omarchy"
+(STOCK / "config").mkdir(parents=True)
+os.environ.update(OMARCHY_PATH=str(STOCK), HOME=str(HOME), OMAMOVE_DATA=str(Path(TMP) / "data"), OMAMOVE_CONFIG=str(Path(TMP) / "cfg"),
                   OMAMOVE_NO_FIREWALL="1", OMAMOVE_PORT="47873")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -299,6 +301,55 @@ class Browsers(unittest.TestCase):
             mk("bad id@x"), "junk"]}))
         self.assertEqual(capture._firefox_extensions("firefox"), {"uBlock0@raymondhill.net": {"title": "uBlock0"}})
         self.assertEqual(capture._firefox_extensions("zen"), {})
+
+
+class Merge(unittest.TestCase):
+    PAD = "".join(f"-- line {i}\n" for i in range(6))
+    OLD = "-- header\n" + PAD + "speed = 1\n" + PAD + "bind('B')\n" + PAD + "-- end\n"
+    MINE = OLD.replace("speed = 1", "speed = 5") + "bind('MINE')\n"
+
+    def test_changes_are_carried_onto_a_newer_default(self):
+        new = self.OLD.replace("-- header", "-- header, reworded").replace("bind('B')", "bind('B2')")
+        out, how = capture.merge_config(self.MINE.encode(), self.OLD.encode(), new.encode())
+        self.assertEqual(how, "clean")
+        self.assertEqual(out.decode(), new.replace("speed = 1", "speed = 5") + "bind('MINE')\n")
+        self.assertEqual(capture.merge_config(self.MINE.encode(), self.OLD.encode(), self.OLD.encode()), (self.MINE.encode(), "same"))
+        out, how = capture.merge_config(self.MINE.encode(), self.OLD.encode(), self.OLD.replace("speed = 1", "speed = 2").encode())
+        self.assertEqual((how, "speed = 5" in out.decode(), "<<<<" in out.decode()), ("yours", True, False))
+        self.assertEqual(capture.merge_config(b"\xff\xfe", b"a", b"b"), (b"\xff\xfe", "whole"))
+
+    def test_untouched_defaults_stay_home_and_changed_ones_bring_their_base(self):
+        (STOCK / "config/app").mkdir(parents=True, exist_ok=True)
+        (HOME / ".config/app").mkdir(parents=True, exist_ok=True)
+        for name, text in (("same.conf", "stock\n"), ("mine.conf", self.MINE)):
+            (HOME / ".config/app" / name).write_text(text)
+        (STOCK / "config/app/same.conf").write_text("stock\n")
+        (STOCK / "config/app/mine.conf").write_text(self.OLD)
+        opts = {"extra_files": ["~/.config/app"], "skip_packages": [], "include_hardware": False}
+        manifest, files, notes = capture.build_setup(FakeLocal(), opts)
+        by = {i["key"]: i for i in manifest["items"]}
+        self.assertNotIn("config:~/.config/app/same.conf", by)
+        self.assertTrue(any("never changed" in n for n in notes))
+        self.assertEqual(files[by["config:~/.config/app/mine.conf"]["base"]].decode(), self.OLD)
+        # the "new computer": same paths, a newer Omarchy default
+        bundle = pair.pack(manifest, files, Path(TMP) / "merge.tar.gz")
+        src = pair.unpack(bundle, Path(tempfile.mkdtemp(dir=TMP)))
+        (STOCK / "config/app/mine.conf").write_text(self.OLD.replace("bind('B')", "bind('B2')"))
+        try:
+            got = {i["key"]: i for i in quiet(capture.load_setup, src)["items"]}["config:~/.config/app/mine.conf"]
+        finally:
+            (STOCK / "config/app/mine.conf").write_text(self.OLD)
+        self.assertEqual(got["merge"], "clean")
+        text = (src / got["store"]).read_text()
+        self.assertEqual(("bind('B2')" in text, "bind('MINE')" in text, "speed = 5" in text), (True, True, True))
+        self.assertEqual(util.sha256((src / got["store"]).read_bytes()), got["sha256"])
+        # a base that is not where it should be is refused outright
+        m = json.loads((src / "setup.json").read_text())
+        for it in m["items"]:
+            if it["key"] == "config:~/.config/app/mine.conf":
+                it["base"] = "files/home/.bashrc"
+        (src / "setup.json").write_text(json.dumps(m))
+        self.assertNotIn("config:~/.config/app/mine.conf", {i["key"] for i in quiet(capture.load_setup, src)["items"]})
 
 
 class Move(unittest.TestCase):

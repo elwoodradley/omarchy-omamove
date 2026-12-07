@@ -236,10 +236,17 @@ def summarize(results, setup, local):
             + ", ".join(clean(r["item"]["title"] or r["item"]["id"], 60) for r in ext[:8]) + (" …" if len(ext) > 8 else ""))
     cfg = line("config")
     say(f"  Config    {cfg['missing']} new files, {cfg['different']} replaced (a backup of each is kept)")
+    todo_files = [r["item"] for r in results if r["item"]["kind"] == "file" and r["status"] in ("missing", "different")]
+    merged = [i for i in todo_files if i.get("merge") in ("clean", "yours")]
+    if merged:
+        say(paint(f"            {len(merged)} of them are your changes merged into this computer's newer Omarchy defaults", "dim"))
+    for i in [i for i in todo_files if i.get("merge") == "yours"]:
+        say(paint(f"            {i['path']}: you and Omarchy changed the same lines; yours were kept", "dim"))
     have = local.omarchy_version()
     if setup["omarchy"] and have and setup["omarchy"] != have:
-        say(paint(f"\n  {setup['from']} runs Omarchy {setup['omarchy']}; this computer runs {have}. Config from a different "
-                  "version usually works. If something looks off afterwards, `omamove undo` puts this computer's files back.", "dim"))
+        say(paint(f"\n  {setup['from']} runs Omarchy {setup['omarchy']}; this computer runs {have}. Your changes are merged "
+                  "into this version's defaults where it can be done. If something looks off afterwards, `omamove undo` puts "
+                  "this computer's files back.", "dim"))
     for r in results:
         if r["status"] == "blocked" and r["item"]["kind"] not in ("pkg.repo",):
             say(paint(f"  · {clean(r['name'], 80)}: {r['detail']}", "dim"))

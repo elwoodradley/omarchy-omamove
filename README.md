@@ -62,6 +62,8 @@ The same from a terminal: `omamove receive` and `omamove send`.
   `omarchy default` knows), and your login shell if it is bash, fish, zsh or
   nushell and is installed on the new computer.
 - **Bar:** the same widgets in the same places, and the same plugins on.
+- **Config you changed:** files you never touched are left as the new
+  computer's Omarchy ships them.
 - **Config:** `.bashrc`, starship, terminal configs, Hyprland keybindings,
   look-and-feel and input (touchpad, gestures, keyboard), btop, lazygit,
   fastfetch, fish (`~/.config/fish`, except `fish_variables`), ble.sh and
@@ -125,8 +127,11 @@ See [SECURITY.md](SECURITY.md) for the full account. In short:
 
 ## Known limits
 
-- Config files are replaced whole. If the two computers run different Omarchy
-  versions the summary says so; `omamove undo` is the way back.
+- When the two computers run different Omarchy versions, your changes to an
+  Omarchy config file are merged into the new computer's version of it. Where
+  you and Omarchy changed the same lines, yours are kept and the summary names
+  the file. Files Omarchy does not ship a default for (`.bashrc`, fish) are
+  still replaced whole. `omamove undo` is the way back.
 - Finding the new computer by itself works on one local network of up to about
   4,000 addresses, and among your own Tailscale computers. Otherwise it asks
   for the address.

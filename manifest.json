@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.elwoodradley.omamove",
   "name": "omamove",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "author": "elwoodradley",
   "description": "Move your Omarchy setup (apps, plugins, theme, bar, config) to a new computer with a pairing code.",
   "license": "MIT",

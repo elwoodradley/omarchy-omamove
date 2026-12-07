@@ -2,6 +2,8 @@
 
 import json
 import os
+import tempfile
+import subprocess
 import re
 import stat
 from datetime import datetime, timezone
@@ -59,6 +61,47 @@ def file_mode(path):
         return stat.S_IMODE(os.stat(path).st_mode) & 0o777
     except OSError:
         return None
+
+
+def stock_path(path):
+    """Where Omarchy ships its own default for this home path, or None."""
+    shown = collapse(path)
+    if not shown.startswith("~/.config/") or ".." in Path(shown).parts:
+        return None
+    return Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "config" / shown[len("~/.config/"):]
+
+
+def merge_config(yours, base, stock):
+    """Carry the changes someone made to an Omarchy default onto a newer default.
+
+    yours: their file. base: the default they started from. stock: this computer's default.
+    Returns (bytes, how): how is "same" (the default did not change, their file is used as it is),
+    "clean" (their changes applied to the new default), "yours" (both changed the same lines; theirs win
+    there) or "whole" (could not merge; their file is used as it is).
+    """
+    if base == stock:
+        return yours, "same"
+    try:
+        for data in (yours, base, stock):
+            data.decode("utf-8")
+    except UnicodeDecodeError:
+        return yours, "whole"
+    with tempfile.TemporaryDirectory() as tmp:
+        names = []
+        for name, data in (("yours", yours), ("base", base), ("stock", stock)):
+            (Path(tmp) / name).write_bytes(data)
+            names.append(str(Path(tmp) / name))
+        try:
+            p = subprocess.run(["git", "merge-file", "-p"] + names, capture_output=True, timeout=30, env=util._env())
+            if p.returncode == 0:
+                return p.stdout, "clean"
+            if 0 < p.returncode < 128:
+                p = subprocess.run(["git", "merge-file", "-p", "--ours"] + names, capture_output=True, timeout=30, env=util._env())
+                if p.returncode == 0:
+                    return p.stdout, "yours"
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return yours, "whole"
 
 
 def _git_url(folder):
@@ -255,7 +298,7 @@ class Local:
 def build_setup(local, options=None):
     """Returns (manifest dict, {store path: bytes}, [notes])."""
     options = options or {"extra_files": [], "skip_packages": [], "include_hardware": False}
-    items, files, notes = [], {}, []
+    items, files, notes, untouched = [], {}, [], []
 
     def add(section, name, kind, **payload):
         items.append({"key": f"{section}:{name}", "section": section, "name": name, "kind": kind, **payload})
@@ -275,9 +318,18 @@ def build_setup(local, options=None):
         if util.secret_content(data):
             notes.append(f"{shown}: {util.secret_content(data)}; left out")
             return
+        extra = {}
+        stock = stock_path(path) if section == "config" else None
+        base = read_file(stock) if stock else None
+        if isinstance(base, bytes):
+            if base == data:
+                untouched.append(shown)        # never changed from Omarchy's default: the new computer keeps its own, newer one
+                return
+            files["base/home/" + shown[2:]] = base
+            extra = {"base": "base/home/" + shown[2:], "base_sha256": util.sha256(base)}
         store = "files/home/" + shown[2:]
         files[store] = data
-        add(section, shown, "file", path=shown, store=store, sha256=util.sha256(data), mode=file_mode(path) or 0o644)
+        add(section, shown, "file", path=shown, store=store, sha256=util.sha256(data), mode=file_mode(path) or 0o644, **extra)
 
     # look: theme, font, bar
     theme_dir = local.theme_dir()
@@ -359,6 +411,9 @@ def build_setup(local, options=None):
                 continue
             add_file("config", f)
 
+    if untouched:
+        notes.append(f"{len(untouched)} config files you never changed stay as Omarchy ships them on the new computer")
+
     manifest = {
         "schema": 1,
         "from": util.machine_name(),
@@ -430,9 +485,32 @@ def _valid_item(it, src):
             return "not a plain path under your home"
         if section == "omarchy" and not path.startswith("~/.config/omarchy/themes/"):
             return "not a theme file"
+        if "base" in it:
+            base, bp = it.get("base"), Path(src) / str(it.get("base"))
+            if (section != "config" or base != "base/home/" + path[2:] or bp.is_symlink() or not bp.is_file()
+                    or not util.inside(bp, Path(src) / "base") or not isinstance(it.get("base_sha256"), str)):
+                return "bad merge base"
         why = util.secret_reason(expand(path))
         return f"secret path ({why})" if why else None
     return "unknown kind"
+
+
+def _merge_item(it, src):
+    """If this computer's Omarchy ships a different default than the sender started from, merge onto it."""
+    stock = stock_path(expand(it["path"])) if "base" in it else None
+    new = read_file(stock) if stock else None
+    yours, base = read_file(src / it["store"]), read_file(src / it["base"]) if "base" in it else None
+    if not (isinstance(new, bytes) and isinstance(yours, bytes) and isinstance(base, bytes)):
+        return
+    if util.sha256(yours) != it["sha256"] or util.sha256(base) != it["base_sha256"]:
+        return
+    merged, how = merge_config(yours, base, new)
+    it["merge"] = how
+    if how in ("clean", "yours") and not util.secret_content(merged):
+        out = src / "merged/home" / it["path"][2:]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(merged)
+        it["store"], it["sha256"] = "merged/home/" + it["path"][2:], util.sha256(merged)
 
 
 def load_setup(src):
@@ -453,6 +531,7 @@ def load_setup(src):
         seen.add(it["key"])
         if it["kind"] == "file":
             it["mode"] = it["mode"] & 0o777
+            _merge_item(it, Path(src))
         good.append(it)
     return {
         "items": good,

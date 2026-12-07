@@ -345,16 +345,17 @@ def pack(manifest, files, out):
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as fh, tarfile.open(fileobj=fh, mode="w:gz") as tar:
             tar.add(root / "setup.json", arcname="setup.json")
-            if (root / "files").is_dir():
-                tar.add(root / "files", arcname="files")
+            for top in ("files", "base"):
+                if (root / top).is_dir():
+                    tar.add(root / top, arcname=top)
     return out
 
 
 def unpack(bundle, dest):
-    """Extract a setup into `dest`. Only plain files and folders under setup.json and files/ come out."""
+    """Extract a setup into `dest`. Only setup.json and plain files and folders under files/ and base/ come out."""
     try:
         with tarfile.open(bundle, "r:gz") as tar:
-            members = [m for m in tar.getmembers() if (m.name == "setup.json" or m.name == "files" or m.name.startswith("files/"))
+            members = [m for m in tar.getmembers() if (m.name in ("setup.json", "files", "base") or m.name.startswith(("files/", "base/")))
                        and (m.isfile() or m.isdir())]
             if len(members) > 50000:
                 raise Fail("that setup has too many files")
