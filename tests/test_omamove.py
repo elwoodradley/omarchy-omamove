@@ -30,6 +30,10 @@ class FakeLocal(capture.Local):
     def font(self): return self.kw.get("font", "Mono")
     def theme_dir(self): return self.kw.get("theme_dir")
     def has_theme(self, name): return True
+    def user_themes(self): return self.kw.get("themes", {})
+    def has_theme_dir(self, slug): return slug in self.kw.get("have_themes", [])
+    def default_app(self, what): return self.kw.get("defaults_apps", {}).get(what, "")
+    def login_shell(self): return self.kw.get("shell", "bash")
     def plugins(self): return self.kw.get("plugins", {})
     def installed(self): return set(self.kw.get("installed", []))
     def explicit_repo(self): return set(self.kw.get("repo", []))
@@ -153,7 +157,16 @@ class Setup(unittest.TestCase):
         (HOME / ".ssh/config").write_text("Host x\n")
         (HOME / ".config/omarchy").mkdir(parents=True, exist_ok=True)
         util.SHELL_JSON.write_text(json.dumps({"bar": {"layout": {"left": [{"id": "omarchy.menu", "apiToken": "S"}]}}}))
-        local = FakeLocal(repo=["git", "firefox", "base", "vulkan-radeon", "amd-ucode", "linux-zen-headers", "skipme"],
+        (HOME / ".config/fish/functions").mkdir(parents=True, exist_ok=True)
+        (HOME / ".config/fish/config.fish").write_text("set fish_greeting\n")
+        (HOME / ".config/fish/functions/ll.fish").write_text("function ll; ls -l; end\n")
+        (HOME / ".config/fish/fish_variables").write_text("SETUVAR --export API:x\n")
+        (HOME / ".blerc").write_text("bleopt x=1\n")
+        (util.THEMES_DIR / "mine/backgrounds").mkdir(parents=True, exist_ok=True)
+        (util.THEMES_DIR / "mine/colors.toml").write_text("a=1\n")
+        (util.THEMES_DIR / "mine/backgrounds/1.png").write_bytes(b"png")
+        local = FakeLocal(themes={"mine": None, "fromgit": "https://example.invalid/omarchy-fromgit-theme.git"},
+                          defaults_apps={"browser": "firefox", "terminal": "kitty"}, shell="fish", repo=["git", "firefox", "base", "vulkan-radeon", "amd-ucode", "linux-zen-headers", "skipme"],
                           aur=["yay-thing", "nvidia-470xx-dkms", "linux-ptl"], defaults=["base"], kernels=["linux-ptl"],
                           plugins={"omarchy.clock": {"enabled": True, "first_party": True, "url": None},
                                    "acme.music": {"enabled": True, "first_party": False, "url": "https://example.invalid/m.git"},
@@ -164,9 +177,16 @@ class Setup(unittest.TestCase):
         keys = {i["key"] for i in manifest["items"]}
         self.assertEqual({k for k in keys if k.startswith("packages")}, {"packages.repo:git", "packages.repo:firefox", "packages.aur:yay-thing"})
         self.assertEqual({k for k in keys if k.startswith("plugins")}, {"plugins:acme.music"})
-        self.assertEqual({k for k in keys if k.startswith("config")}, {"config:~/.bashrc", "config:~/.config/hypr/input.lua"})
+        self.assertEqual({k for k in keys if k.startswith("config")}, {
+            "config:~/.bashrc", "config:~/.config/hypr/input.lua", "config:~/.blerc",
+            "config:~/.config/fish/config.fish", "config:~/.config/fish/functions/ll.fish"}, "fish_variables stays")
+        by = {i["key"]: i for i in manifest["items"]}
+        self.assertEqual(by["omarchy:fromgit"]["url"], "https://example.invalid/omarchy-fromgit-theme.git")
+        self.assertIn("omarchy:~/.config/omarchy/themes/mine/backgrounds/1.png", keys, "a theme with no git address moves as files")
+        self.assertEqual([by[f"omarchy:{k}"]["value"] for k in ("browser", "terminal", "shell")], ["firefox", "kitty", "fish"])
+        self.assertNotIn("omarchy:editor", keys)
         self.assertNotIn("apiToken", json.dumps(manifest), "token-like bar settings never leave")
-        self.assertEqual(set(files), {"files/home/.bashrc", "files/home/.config/hypr/input.lua"})
+        self.assertEqual(len(files), 7)
         self.assertEqual(len(notes), 7, notes)
         with_hw, _, _ = capture.build_setup(local, {"extra_files": [], "skip_packages": [], "include_hardware": True})
         self.assertIn("packages.repo:vulkan-radeon", {i["key"] for i in with_hw["items"]})
@@ -204,12 +224,19 @@ class Setup(unittest.TestCase):
             item("omarchy", "bar", "bar", data={"layout": {"left": [{"id": "../evil"}]}, "plugins": [], "disabledPlugins": []}),
             item("omarchy", "bar", "bar", data={"layout": {"middle": []}, "plugins": [], "disabledPlugins": []}),
             item("config", "x", "service", unit="sshd.service"),
+            item("omarchy", "../../.ssh", "theme.git", url="https://example.invalid/t.git"),
+            item("omarchy", "nice", "theme.git", url="--upload-pack=x"),
+            item("omarchy", "browser", "default", value="firefox; rm -rf ~"),
+            item("omarchy", "browser", "default", value="kitty"),
+            item("omarchy", "launcher", "default", value="firefox"),
+            item("omarchy", "shell", "shell", value="/tmp/evil"),
+            item("omarchy", "terminal", "default", value="kitty"),
             "junk", None,
         ]
         (src / "files/home/.bashrc").write_bytes(good)
         write_setup(src, items)
         setup = quiet(capture.load_setup, src)
-        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git"])
+        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git", "omarchy:terminal"])
         m = json.loads((src / "setup.json").read_text())
         m["from"] = "<b>x</b>"
         (src / "setup.json").write_text(json.dumps(m))

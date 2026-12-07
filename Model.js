@@ -51,7 +51,7 @@ function color(value) {
 }
 
 function emptyStatus() {
-  return { ok: false, name: "", moves: { apps: 0, plugins: 0, config: 0, theme: "", font: "", bar: false }, notes: [], cards: [], undo: null }
+  return { ok: false, name: "", moves: { apps: 0, plugins: 0, config: 0, themes: 0, theme: "", font: "", bar: false }, notes: [], cards: [], undo: null }
 }
 
 // One computer's spec sheet from the facts it reported.
@@ -90,7 +90,7 @@ function parseStatus(text) {
   out.ok = true
   out.name = machineName(raw.name, 64)
   var m = raw.moves && typeof raw.moves === "object" ? raw.moves : {}
-  out.moves = { apps: count(m.apps), plugins: count(m.plugins), config: count(m.config),
+  out.moves = { apps: count(m.apps), plugins: count(m.plugins), config: count(m.config), themes: count(m.themes),
                 theme: clip(m.theme, 60), font: clip(m.font, 60), bar: m.bar === true }
   if (Array.isArray(raw.notes))
     for (var i = 0; i < raw.notes.length && out.notes.length < 6; i++) out.notes.push(clip(raw.notes[i], 200))

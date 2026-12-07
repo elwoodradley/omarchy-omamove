@@ -50,6 +50,10 @@ with a warning:
   `--`.
 - **Plugins** are installed only through `omarchy plugin add`, without
   `--yes`, so Omarchy's own third-party warning appears for each one.
+- **Themes** from git are cloned into `~/.config/omarchy/themes` under a
+  checked name, after Omarchy's own address check. They are not switched to.
+- **Default apps and login shell** must be one of the fixed choices Omarchy
+  offers; the shell must already be listed in `/etc/shells`.
 - **Bar layout** may only name widgets; each computer keeps its own
   token-like widget settings.
 - Nothing under `/etc`, no services, no sudoers changes, no shell commands.

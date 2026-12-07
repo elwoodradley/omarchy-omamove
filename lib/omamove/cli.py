@@ -74,23 +74,35 @@ def link_cli():
 
 # ------------------------------------------------------------------ describe
 
+def theme_of(item):
+    """The theme folder a moved theme file belongs to."""
+    parts = item["path"].split("/")
+    return parts[4] if len(parts) > 5 else ""
+
+
 def counts(items):
     by = lambda kind: [i for i in items if i["kind"] == kind]
     value = lambda kind: next((i["value"] for i in by(kind)), "")
+    themes = {i["name"] for i in by("theme.git")} | {theme_of(i) for i in by("file") if i["section"] == "omarchy"}
     return {"apps": len(by("pkg.repo")) + len(by("pkg.aur")), "plugins": len(by("plugin")),
             "config": len([i for i in by("file") if i["section"] == "config"]),
+            "themes": len(themes - {""}), "defaults": {i["name"]: i["value"] for i in by("default") + by("shell")},
             "theme": value("theme"), "font": value("font"), "bar": bool(by("bar"))}
 
 
 def describe(c):
     parts = [f"{c['apps']} apps", f"{c['plugins']} plugins"]
+    if c["themes"]:
+        parts.append(f"{c['themes']} themes")
     if c["theme"]:
-        parts.append(f"theme {clean(c['theme'], 40)}")
+        parts.append(f"theme {clean(c['theme'], 40)} in use")
     if c["font"]:
         parts.append(f"font {clean(c['font'], 40)}")
     if c["bar"]:
         parts.append("bar layout")
     parts.append(f"{c['config']} config files")
+    if c["defaults"]:
+        parts.append("default " + ", ".join(f"{k} {v}" for k, v in c["defaults"].items()))
     return " · ".join(parts)
 
 
@@ -188,9 +200,17 @@ def summarize(results, setup, local):
     say(f"  Apps      {apps['missing']} to install" + (f", {apps['ok']} already here" if apps["ok"] else "")
         + (f", {apps['blocked']} not available for this computer" if apps["blocked"] else ""))
     say(f"  Plugins   {line('plugins')['missing']} to add" + (f", {line('plugins')['ok']} already here" if line("plugins")["ok"] else ""))
+    new_themes = ({r["name"] for r in results if r["item"]["kind"] == "theme.git" and r["status"] == "missing"}
+                  | {theme_of(r["item"]) for r in results if r["item"]["kind"] == "file" and r["section"] == "omarchy"
+                     and r["status"] == "missing"}) - {""}
+    if new_themes:
+        say(f"  Themes    {len(new_themes)} to add")
     look = [f"{r['name']} {clean(r['item'].get('value', ''), 40)}".strip() if r["item"]["kind"] != "bar" else "bar layout"
             for r in results if r["item"]["kind"] in ("theme", "font", "bar") and r["status"] == "different"]
     say("  Look      " + (", ".join(look) if look else "already matches"))
+    defaults = [f"{r['name']} {r['item']['value']}" for r in results if r["item"]["kind"] in ("default", "shell") and r["status"] == "different"]
+    if defaults:
+        say("  Defaults  " + ", ".join(defaults))
     cfg = line("config")
     say(f"  Config    {cfg['missing']} new files, {cfg['different']} replaced (a backup of each is kept)")
     have = local.omarchy_version()
@@ -260,7 +280,7 @@ def cmd_receive(a):
             return 0
         if not a.yes and not confirm("\nApply this to this computer?"):
             raise Fail("cancelled; nothing was changed")
-        say(paint("\n  Apps download now; this is the long part. Omarchy asks about each third-party plugin.", "dim"))
+        say(paint("\n  Apps and themes download now; this is the long part. Omarchy asks about each third-party plugin.", "dim"))
         r = apply.run_plan(todo, src, local, setup)
         if r.failed:
             warn(f"{len(r.failed)} step(s) did not finish (marked ✗ above). Receive the setup again to retry just those.")

@@ -130,6 +130,33 @@ class Run:
             self.log(type="file", path=str(util.SHELL_JSON), backup=backup, mode=mode)
         self.step("bar layout", ok)
 
+    def theme_git(self, res):
+        """Fetch a theme from the same git address the other computer got it from. It is not switched to."""
+        slug, url = res["name"], res["item"]["url"]
+        dest = util.THEMES_DIR / slug
+        ok = (util.THEME_RE.match(slug) is not None and not dest.exists()
+              and (not util.have("omarchy-git-url-check") or call(["omarchy-git-url-check", url]) == 0)
+              and run(["git", "clone", "--quiet", "--depth", "1", "--", url, str(dest)], timeout=600)[0] == 0)
+        if ok:
+            self.log(type="theme", slug=slug)
+        self.step(f"theme {slug}", ok)
+
+    def default(self, res):
+        what, value = res["name"], res["item"]["value"]
+        before = self.local.default_app(what)
+        ok = value in util.DEFAULTS[what] and call(["omarchy", "default", what, "--install", value]) == 0
+        if ok:
+            self.log(type="default", what=what, previous=before)
+        self.step(f"default {what}: {value}", ok)
+
+    def shell(self, res):
+        path = util.shell_path(res["item"]["value"])
+        before = self.local.login_shell()
+        ok = path is not None and call(["sudo", "chsh", "-s", path, util.USER]) == 0
+        if ok:
+            self.log(type="shell", previous=before)
+        self.step(f"login shell: {res['item']['value']}", ok)
+
     def look(self, res):
         item, what = res["item"], res["item"]["kind"]
         before = self.local.theme() if what == "theme" else self.local.font()
@@ -147,15 +174,19 @@ def run_plan(todo, src, local, setup):
     by = lambda kind: [t for t in todo if t["item"]["kind"] == kind]
     r.packages([t["name"] for t in by("pkg.repo")], aur=False)
     r.packages([t["name"] for t in by("pkg.aur")], aur=True)
-    rest = by("plugin") + by("file") + by("bar") + by("theme") + by("font")   # look goes last, after a theme's files
+    # look goes last, after a theme's files; default apps and the shell after the apps they name are installed
+    rest = by("plugin") + by("theme.git") + by("file") + by("default") + by("shell") + by("bar") + by("theme") + by("font")
     if rest:
         say(paint("\nPlugins, config and look", "bold"))
     for t in rest:
         kind = t["item"]["kind"]
-        if kind in ("bar", "theme", "font") and r.theme_files:
+        if kind not in ("file", "plugin", "theme.git") and r.theme_files:
             r.step(f"theme files ({r.theme_files})", True)
             r.theme_files = 0
-        {"plugin": r.plugin, "file": r.file, "bar": r.bar, "theme": r.look, "font": r.look}[kind](t)
+        {"plugin": r.plugin, "file": r.file, "bar": r.bar, "theme": r.look, "font": r.look,
+         "theme.git": r.theme_git, "default": r.default, "shell": r.shell}[kind](t)
+    if r.theme_files:
+        r.step(f"theme files ({r.theme_files})", True)
     r.log(type="end", failed=r.failed)
     return r
 
@@ -207,6 +238,12 @@ def undo(d, journal):
                 say(f"  omarchy plugin remove {a['id']}")
             elif a["type"] == "look" and a.get("previous"):
                 say(f"  omarchy {a['what']} set {json.dumps(a['previous'])}")
+            elif a["type"] == "theme":
+                say(f"  rm -rf ~/.config/omarchy/themes/{a['slug']}")
+            elif a["type"] == "default" and a.get("previous"):
+                say(f"  omarchy default {a['what']} {a['previous']}")
+            elif a["type"] == "shell" and a.get("previous"):
+                say(f"  chsh -s /usr/bin/{a['previous']}")
     if not bad:
         journal["undone"] = True
         util.write_json(d / "journal.json", journal)

@@ -43,17 +43,25 @@ The same from a terminal: `omamove receive` and `omamove send`.
 
 - **Apps:** the packages you installed yourself, from the repos and the AUR.
 - **Plugins:** third-party plugins, by their git address.
-- **Look:** theme and font. A theme that only exists on your computer is
-  copied; one installed from git is installed from the same place.
+- **Look:** every theme you installed, the one in use, and your font. A theme
+  that only exists on your computer is copied; one installed from git is
+  fetched again from the same place.
+- **Defaults:** your default browser, terminal and editor (the ones
+  `omarchy default` knows), and your login shell if it is bash, fish, zsh or
+  nushell and is installed on the new computer.
 - **Bar:** the same widgets in the same places, and the same plugins on.
 - **Config:** `.bashrc`, starship, terminal configs, Hyprland keybindings,
-  look-and-feel and input (touchpad, gestures, keyboard), btop, lazygit and
-  fastfetch.
+  look-and-feel and input (touchpad, gestures, keyboard), btop, lazygit,
+  fastfetch, fish (`~/.config/fish`, except `fish_variables`), ble.sh and
+  `.zshrc`.
 
 ### What stays
 
 - **Passwords, SSH keys, tokens, logins, keyrings and browser profiles.** They
   are refused by path, by file name and by content, even if you ask for them.
+  That includes bookmarks, extensions and history: they live in the same
+  folder as your cookies and saved passwords. Sign in to your browser's own
+  sync to bring those over.
 - **Your documents and other files.** This moves a setup, not your data.
 - **Anything tied to the hardware:** drivers, kernels, firmware, microcode,
   the bootloader, monitor layout, and everything Omarchy installs itself.

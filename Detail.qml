@@ -41,10 +41,12 @@ PanelKeyCatcher {
   // "44 apps · 10 plugins · theme Chromancer · ..."
   function movesLine(m) {
     var parts = [tn("moves.apps", m.apps), tn("moves.plugins", m.plugins)]
+    if (m.themes > 0) parts.push(tn("moves.themes", m.themes))
     if (m.theme !== "") parts.push(t("moves.theme").arg(m.theme))
     if (m.font !== "") parts.push(t("moves.font").arg(m.font))
     if (m.bar) parts.push(t("moves.bar"))
     parts.push(tn("moves.config", m.config))
+    parts.push(t("moves.defaults"))
     return parts.join(" · ")
   }
 

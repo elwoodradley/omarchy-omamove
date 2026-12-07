@@ -9,6 +9,16 @@ def _state(item, local):
     if kind in ("theme", "font"):
         have = local.theme() if kind == "theme" else local.font()
         return ("ok", "") if have == item["value"] else ("different", f"{have or 'none'} here")
+    if kind == "theme.git":
+        return ("ok", "") if local.has_theme_dir(item["name"]) else ("missing", "")
+    if kind == "default":
+        have = local.default_app(item["name"])
+        return ("ok", "") if have == item["value"] else ("different", f"{have or 'something else'} here")
+    if kind == "shell":
+        if local.login_shell() == item["value"]:
+            return "ok", ""
+        return ("different", f"{local.login_shell() or 'another shell'} here") if util.shell_path(item["value"]) \
+            else ("blocked", f"{item['value']} is not installed here")
     if kind == "bar":
         obj = local.shell_obj()
         if obj is None:

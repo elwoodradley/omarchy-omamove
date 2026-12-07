@@ -96,6 +96,34 @@ class Local:
         d = util.HOME / ".config/omarchy/themes" / slug
         return d if re.fullmatch(r"[A-Za-z0-9._-]{1,100}", slug) and d.is_dir() and not d.is_symlink() else None
 
+    def user_themes(self):
+        """{folder name: git address or None} for every theme installed in the home folder."""
+        def probe():
+            out = {}
+            for d in sorted(util.THEMES_DIR.iterdir()) if util.THEMES_DIR.is_dir() else []:
+                if d.is_dir() and not d.is_symlink() and util.THEME_RE.match(d.name):
+                    out[d.name] = _git_url(d) if (d / ".git").exists() else None
+            return out
+        return self._once("user_themes", probe)
+
+    def has_theme_dir(self, slug):
+        stock = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "themes" / slug
+        return (util.THEMES_DIR / slug).is_dir() or stock.is_dir()
+
+    def default_app(self, what):
+        """Omarchy's default browser, terminal or editor, when it is one Omarchy knows how to set."""
+        v = self._once("default." + what, lambda: run(["omarchy", "default", what], timeout=15)[1].strip())
+        return v if v in util.DEFAULTS[what] else ""
+
+    def login_shell(self):
+        def probe():
+            try:
+                import pwd
+                return Path(pwd.getpwuid(os.getuid()).pw_shell).name
+            except (KeyError, OSError):
+                return ""
+        return self._once("login_shell", probe)
+
     def has_theme(self, name):
         slug = name.lower().replace(" ", "-")
         if not re.fullmatch(r"[a-z0-9._-]{1,100}", slug):
@@ -210,15 +238,32 @@ def build_setup(local, options=None):
     shell = local.shell_obj()
     if shell is not None:
         add("omarchy", "bar", "bar", data=util.scrub(bar_state(shell)))
-    # a theme that only exists here moves as files
-    if theme_dir and not (theme_dir / ".git").exists():
-        total = 0
-        for f in sorted(p for p in theme_dir.rglob("*") if p.is_file() and not p.is_symlink())[: util.MAX_DIR_FILES]:
-            total += f.stat().st_size
-            if total > util.MAX_THEME_BYTES:
-                notes.append(f"theme {local.theme()}: larger than {util.MAX_THEME_BYTES // (1024 * 1024)} MiB; the rest of it stays here")
-                break
+    for what in ("browser", "terminal", "editor"):
+        if local.default_app(what):
+            add("omarchy", what, "default", value=local.default_app(what))
+    if local.login_shell() in util.LOGIN_SHELLS:
+        add("omarchy", "shell", "shell", value=local.login_shell())
+
+    # every theme you installed: ones from git are fetched again from the same place, the rest move as files
+    current = theme_dir.name if theme_dir else ""
+    slugs = sorted(local.user_themes(), key=lambda s: (s != current, s))       # the one in use first, in case of a size limit
+    all_bytes, left = 0, 0
+    for slug in slugs:
+        url = local.user_themes()[slug]
+        if url:
+            add("omarchy", slug, "theme.git", url=url)
+            continue
+        found = sorted(p for p in (util.THEMES_DIR / slug).rglob("*") if p.is_file() and not p.is_symlink()
+                       and ".git" not in p.relative_to(util.THEMES_DIR).parts)[: util.MAX_DIR_FILES]
+        size = sum(p.stat().st_size for p in found)
+        if size > util.MAX_THEME_BYTES or all_bytes + size > util.MAX_ALL_THEMES_BYTES:
+            left += 1
+            continue
+        all_bytes += size
+        for f in found:
             add_file("omarchy", f, util.MAX_ASSET_BYTES)
+    if left:
+        notes.append(f"{left} themes are too large to send and stay here")
 
     # plugins: third-party ones by git URL; which built-in ones are on is part of the bar
     for pid, p in sorted(local.plugins().items()):
@@ -251,6 +296,8 @@ def build_setup(local, options=None):
             continue
         found = sorted(p for p in root.rglob("*") if p.is_file())[: util.MAX_DIR_FILES] if root.is_dir() else [root]
         for f in found:
+            if collapse(f) in util.SKIP_FILES:
+                continue
             if collapse(f) in util.MACHINE_LOCAL:
                 notes.append(f"{collapse(f)}: describes this computer's screens; left out")
                 continue
@@ -284,6 +331,12 @@ def _valid_item(it, src):
             return "bad theme address"
         v = it.get("value")
         return None if isinstance(v, str) and v and len(v) < 200 and not v.startswith("-") and v.isprintable() else "bad value"
+    if kind == "theme.git":
+        return None if section == "omarchy" and util.THEME_RE.match(name) and URL_OK(it.get("url")) else "bad theme entry"
+    if kind == "default":
+        return None if section == "omarchy" and name in util.DEFAULTS and it.get("value") in util.DEFAULTS[name] else "bad default app"
+    if kind == "shell":
+        return None if section == "omarchy" and name == "shell" and it.get("value") in util.LOGIN_SHELLS else "bad shell"
     if kind == "bar":
         d = it.get("data")
         if section != "omarchy" or name != "bar" or not isinstance(d, dict) or len(json.dumps(d)) > 300000:

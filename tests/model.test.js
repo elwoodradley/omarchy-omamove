@@ -32,7 +32,7 @@ const s = M.parseStatus(JSON.stringify({
 }))
 assert.strictEqual(s.ok, true)
 assert.strictEqual(s.name, "xpsb", "names cannot carry markup")
-assert.deepStrictEqual([s.moves.apps, s.moves.plugins, s.moves.config, s.moves.bar], [44, 0, 0, false])
+assert.deepStrictEqual([s.moves.apps, s.moves.plugins, s.moves.config, s.moves.themes, s.moves.bar], [44, 0, 0, 0, false])
 assert.ok(s.moves.theme.length <= 60 && s.moves.theme.startsWith("<img"), "kept as text for a PlainText sink")
 assert.strictEqual(s.notes.length, 6)
 assert.ok(s.notes[0].length <= 200)

@@ -20,7 +20,7 @@ OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like
@@ -190,10 +190,38 @@ DEFAULT_CONFIG = [
     "~/.config/hypr/bindings.lua", "~/.config/hypr/looknfeel.lua", "~/.config/hypr/input.lua",
     "~/.config/hypr/bindings.conf", "~/.config/hypr/looknfeel.conf", "~/.config/hypr/input.conf",
     "~/.config/btop/btop.conf", "~/.config/lazygit/config.yml", "~/.config/fastfetch/config.jsonc",
+    "~/.blerc", "~/.config/blesh", "~/.config/fish", "~/.zshrc",
 ]
+
+# Left behind even inside a folder that moves: fish keeps machine state and exported variables here.
+SKIP_FILES = ["~/.config/fish/fish_variables"]
+
+# The choices `omarchy default <what>` accepts. Nothing else is ever passed to it.
+DEFAULTS = {
+    "browser": ["chromium", "chrome", "brave", "brave-origin", "edge", "firefox", "zen"],
+    "terminal": ["alacritty", "foot", "ghostty", "kitty"],
+    "editor": ["code", "cursor", "zed", "zeditor", "sublime_text", "subl", "helix", "vim", "emacs", "nvim"],
+}
+LOGIN_SHELLS = ["bash", "fish", "zsh", "nu"]
+USER = os.environ.get("USER") or Path.home().name
+THEME_RE = re.compile(r"^[a-z0-9_][a-z0-9._+-]{0,99}$")
+THEMES_DIR = HOME / ".config/omarchy/themes"
+MAX_ALL_THEMES_BYTES = 256 * 1024 * 1024
 
 # Config that describes one computer's hardware; it never moves.
 MACHINE_LOCAL = ["~/.config/hypr/monitors.lua", "~/.config/hypr/monitors.conf"]
+
+
+def shell_path(name):
+    """Where a login shell lives, if this computer lists it in /etc/shells."""
+    try:
+        listed = [line.strip() for line in Path("/etc/shells").read_text().splitlines()]
+    except OSError:
+        return None
+    for path in (f"/usr/bin/{name}", f"/bin/{name}"):
+        if path in listed and os.access(path, os.X_OK):
+            return path
+    return None
 
 
 def is_hardware(name):
