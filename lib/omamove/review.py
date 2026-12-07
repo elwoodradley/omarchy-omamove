@@ -36,6 +36,42 @@ Please check, and look things up online where it helps:
 Finish with one of three verdicts on its own line: LOOKS FINE, BE CAREFUL, or DO NOT APPLY. Then give your reasons in plain language, and name the exact items I should remove or ask the author about. Say clearly what you could not check. You are advising me; I make the decision."""
 
 
+# How to start an agent so it can read and look things up but cannot run or change anything, with the
+# prompt already given. Only agents whose read-only switches are known are listed; any other agent is
+# started plainly (never with its "don't ask" switch) with the prompt on the clipboard to paste.
+READ_ONLY = {
+    "claude": lambda prompt: ["claude", "--permission-mode", "plan", "--tools", "Read,Glob,Grep,WebSearch,WebFetch", "--", prompt],
+    "codex": lambda prompt: ["codex", "--sandbox", "read-only", "--", prompt],
+}
+AGENT_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+
+
+def default_agent():
+    """The coding agent chosen in Omarchy, if it is installed."""
+    name = util.run(["omarchy-default-agent"], timeout=10)[1].strip()
+    return name if AGENT_RE.match(name) and util.have(name) else ""
+
+
+def agent_command(agent, prompt):
+    """(command, whether the prompt is passed in). Never includes a switch that lets the agent act unasked."""
+    return (READ_ONLY[agent](prompt), True) if agent in READ_ONLY else ([agent], False)
+
+
+def launch_agent(agent, folder, prompt):
+    """Open the agent in its own terminal window, inside the review folder. Returns (started, prompt passed in)."""
+    command, given = agent_command(agent, prompt)
+    if not util.have("omarchy-launch-tui"):
+        return False, given
+    import subprocess
+    try:
+        subprocess.Popen(["omarchy-launch-tui", "--app-id=org.omarchy.agent", "bash", "-c", 'cd "$1" && shift && exec "$@"', "_",
+                          str(folder)] + command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env=util._env(), start_new_session=True)
+        return True, given
+    except OSError:
+        return False, given
+
+
 def flagged_lines(src, items, limit=60):
     """(path, line number, text) for lines in the setup's text files that can fetch or run something."""
     out = []

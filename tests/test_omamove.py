@@ -399,6 +399,11 @@ class Review(unittest.TestCase):
         self.assertEqual(sections["Apps from Arch's and Omarchy's own package sources"], ["git  (already here)"])
         self.assertIn("https://example.invalid/ok.git", sections["Plugins"][0])
         self.assertTrue(any("not one of the usual config files" in line for line in sections["Config files written to your home folder"]))
+        self.assertEqual(review.agent_command("claude", "Q")[0][:5], ["claude", "--permission-mode", "plan", "--tools", "Read,Glob,Grep,WebSearch,WebFetch"])
+        self.assertEqual(review.agent_command("some-agent", "Q"), (["some-agent"], False))
+        for agent in list(review.READ_ONLY) + ["opencode", "agy", "copilot"]:
+            words = " ".join(review.agent_command(agent, "Q")[0])
+            self.assertFalse(any(bad in words for bad in ("skip", "bypass", "yolo", "allow-all", "--auto", "dontAsk")), words)
         folder = quiet(review.write_pack, setup, review.inventory(setup, plan.build(setup, FakeLocal()), src), src)
         self.assertTrue((folder / "REVIEW.md").read_text().startswith("# Setup from old"))
         self.assertIn("UNTRUSTED", (folder / "PROMPT.txt").read_text())

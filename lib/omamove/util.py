@@ -21,7 +21,7 @@ OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like

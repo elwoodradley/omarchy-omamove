@@ -105,10 +105,13 @@ new computer. Carry it yourself, and do not receive a file you did not make.
 
 `omamove review FILE`, and "Look closer first" before Apply, print everything a
 setup would do and point at config lines that fetch or run something. They also
-prepare a folder and a prompt for a coding agent. omamove never starts the
-agent itself: Omarchy's agent shortcut runs agents without permission prompts,
-and files written by a stranger can contain instructions aimed at an agent.
-The review folder holds copies to read, with no execute permission.
+prepare a folder and a prompt for a coding agent, and can open your default
+agent on it. Files written by a stranger can contain instructions aimed at an
+agent, so omamove never uses Omarchy's agent shortcut, which runs agents
+without permission prompts. Claude Code is started in plan mode with only its
+read and web tools; Codex in its read-only sandbox; any other agent plainly,
+never with a switch that lets it act unasked. The review folder holds copies
+to read, with no execute permission.
 
 ## What these checks do not promise
 

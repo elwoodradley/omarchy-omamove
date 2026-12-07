@@ -289,31 +289,53 @@ def copy_text(text):
 
 
 def look_closely(setup, results, src):
-    """Lay the whole setup out, and prepare it for a coding agent to read."""
+    """Lay the whole setup out. Returns the folder holding it for a coding agent to read."""
     sections = review.inventory(setup, results, src)
     review.show(setup, sections)
-    folder = review.write_pack(setup, sections, src)
-    say(paint("\nWant a second opinion from your coding agent?", "bold"))
-    say(f"  Everything above, and the files themselves, are in:\n    {folder}")
+    return review.write_pack(setup, sections, src)
+
+
+def ask_agent(agent, setup, results, src, folder=None):
+    """Hand the setup to the person's coding agent, started so that it can read but not act."""
+    if folder is None:
+        sections = review.inventory(setup, results, src)
+        folder = review.write_pack(setup, sections, src)
     copied = copy_text(review.PROMPT)
-    say("  A prompt asking for a careful review is " + ("on your clipboard, and " if copied else "") + f"saved as PROMPT.txt there.")
-    say("  Open your agent in that folder yourself and paste it, for example:  cd " + str(folder) + " && claude")
-    say(paint("  Start the agent the normal way, where it asks before running anything. The Omarchy agent shortcut lets\n"
-              "  an agent act without asking, which is the wrong setting for reading a stranger's files.", "yellow"))
-    say(paint("  An agent's verdict is advice from a careful reader, not a guarantee. If it is unsure, do not apply.", "dim"))
+    started, given = review.launch_agent(agent, folder, review.PROMPT) if agent else (False, False)
+    if started and given:
+        say(f"\n{paint('✓', 'green')} {agent} is opening in its own window with the setup and the question already in front of it.")
+        say(paint("  It is started read-only: it can read the files and look things up, but cannot run or change anything.", "dim"))
+        say(paint("  If it first asks whether to open the folder, say yes: that only lets it read the copies in there.", "dim"))
+    elif started:
+        say(f"\n{paint('✓', 'green')} {agent} is opening in its own window, in the folder holding the setup.")
+        say("  Paste the question into it" + (" (it is on your clipboard)." if copied else f": it is saved as {folder}/PROMPT.txt."))
+        say(paint("  It was started the ordinary way, so it asks before running anything. Do not let it run commands for this.", "yellow"))
+    else:
+        say(paint("\nTo get a second opinion from a coding agent", "bold"))
+        say(f"  The setup and a description of it are in:\n    {folder}")
+        say("  Open your agent in that folder and paste the question" + (" (it is on your clipboard)." if copied else " from PROMPT.txt there."))
+        say(paint("  Start it the ordinary way, where it asks before running anything.", "yellow"))
+    say(paint("  Its verdict is advice from a careful reader, not a guarantee. If it is unsure, do not apply.", "dim"))
+    return folder
 
 
 def decide(setup, results, src):
     """Apply, or look closer first. True means go ahead."""
+    agent = review.default_agent()
     APPLY, LOOK, CANCEL = "Apply", "Look closer first (for a setup that is not from your own computer)", "Cancel"
+    AGENT = f"Ask {agent} to check it" if agent else "How to have a coding agent check it"
+    folder = None
     say()
     while True:
-        answer = choose("Apply this to this computer?", [APPLY, LOOK, CANCEL])
+        answer = choose("Apply this to this computer?", [APPLY, LOOK, AGENT, CANCEL])
         if answer == APPLY:
             return True
-        if answer != LOOK:
+        if answer == LOOK:
+            folder = look_closely(setup, results, src)
+        elif answer == AGENT:
+            folder = ask_agent(agent, setup, results, src, folder)
+        else:
             return False
-        look_closely(setup, results, src)
         say()
 
 
@@ -329,7 +351,12 @@ def cmd_review(a):
         setup = capture.load_setup(src)
         results = plan.build(setup, local)
         summarize(results, setup, local)
-        look_closely(setup, results, src)
+        folder = look_closely(setup, results, src)
+        agent = review.default_agent()
+        if a.agent or (interactive() and confirm(f"\nAsk {agent or 'a coding agent'} to check it too?", default=False)):
+            ask_agent(agent, setup, results, src, folder)
+        else:
+            say(paint(f"\n  For a second opinion from your coding agent: omamove review --agent {bundle}", "dim"))
     say(f"\nNothing was changed. To apply it: omamove receive --file {bundle}")
     return 0
 
@@ -455,6 +482,7 @@ def main(argv=None):
 
     s = sub.add_parser("review", help="list everything in a setup file, and prepare it for a coding agent to check")
     s.add_argument("file", metavar="SETUP.tar.gz")
+    s.add_argument("--agent", action="store_true", help="also open your coding agent, read-only, to check it")
     s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("undo", help="put back the config files the last received setup changed")

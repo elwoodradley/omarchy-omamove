@@ -115,13 +115,18 @@ omamove review their-setup.tar.gz
 lists every app (AUR ones separately), every plugin and theme with the address
 it comes from, every browser extension, every file, and the lines in those
 files that fetch or run something. It changes nothing. It also writes the
-whole thing to a folder with a ready-made prompt, so you can ask your coding
-agent for a second opinion. The same choice, "Look closer first", is offered
-before Apply whenever you receive a setup.
+whole thing to a folder your coding agent can read.
 
-Start that agent the ordinary way, where it asks before running anything, and
-treat its answer as advice: an agent can miss things, and a hostile setup can
-try to talk it round.
+`omamove review --agent their-setup.tar.gz` also opens your default Omarchy
+coding agent on that folder with the question already asked. Both choices,
+"Look closer first" and "Ask <agent> to check it", are offered before Apply
+whenever you receive a setup.
+
+Claude Code and Codex are started read-only: they can read the files and look
+things up but cannot run or change anything. Other agents are started the
+ordinary way, where they ask before acting, with the question on your
+clipboard to paste. Treat the answer as advice: an agent can miss things, and
+a hostile setup can try to talk it round.
 
 ### Options
 
