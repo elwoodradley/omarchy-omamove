@@ -46,6 +46,10 @@ The same from a terminal: `omamove receive` and `omamove send`.
 - **Look:** every theme you installed, the one in use, and your font. A theme
   that only exists on your computer is copied; one installed from git is
   fetched again from the same place.
+- **Browser extensions (Chromium and Chrome):** the list of extensions you
+  installed from the Chrome Web Store. The new computer's browser downloads
+  each one fresh the next time it starts, so they arrive with default
+  settings and signed out. Firefox and Brave are not covered yet.
 - **Defaults:** your default browser, terminal and editor (the ones
   `omarchy default` knows), and your login shell if it is bash, fish, zsh or
   nushell and is installed on the new computer.
@@ -59,9 +63,9 @@ The same from a terminal: `omamove receive` and `omamove send`.
 
 - **Passwords, SSH keys, tokens, logins, keyrings and browser profiles.** They
   are refused by path, by file name and by content, even if you ask for them.
-  That includes bookmarks, extensions and history: they live in the same
-  folder as your cookies and saved passwords. Sign in to your browser's own
-  sync to bring those over.
+  That includes bookmarks, history and each extension's settings and login:
+  they live in the same folder as your cookies and saved passwords. Sign in
+  to your browser's own sync to bring those over.
 - **Your documents and other files.** This moves a setup, not your data.
 - **Anything tied to the hardware:** drivers, kernels, firmware, microcode,
   the bootloader, monitor layout, and everything Omarchy installs itself.

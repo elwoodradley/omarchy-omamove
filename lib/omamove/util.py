@@ -20,7 +20,7 @@ OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like
@@ -31,8 +31,8 @@ MAX_DIR_FILES = 200
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PKG_RE = re.compile(r"^[a-z0-9@_+][a-z0-9@._+-]{0,127}$")
 PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-SECTIONS = ["omarchy", "plugins", "packages.repo", "packages.aur", "config"]
-TITLES = {"omarchy": "Look", "plugins": "Plugins", "packages.repo": "Apps", "packages.aur": "AUR apps", "config": "Config"}
+SECTIONS = ["omarchy", "plugins", "packages.repo", "packages.aur", "config", "extensions"]
+TITLES = {"omarchy": "Look", "plugins": "Plugins", "packages.repo": "Apps", "packages.aur": "AUR apps", "config": "Config", "extensions": "Browser extensions"}
 
 
 class Fail(Exception):
@@ -203,6 +203,15 @@ DEFAULTS = {
     "editor": ["code", "cursor", "zed", "zeditor", "sublime_text", "subl", "helix", "vim", "emacs", "nvim"],
 }
 LOGIN_SHELLS = ["bash", "fish", "zsh", "nu"]
+
+# Browsers that install extensions named in a system folder, from their own store, on next launch.
+# name: (command, profile folder, system folder). Only the ids are read from a profile, never its data.
+BROWSERS = {
+    "chromium": ("chromium", "~/.config/chromium", "/usr/share/chromium/extensions"),
+    "chrome": ("google-chrome-stable", "~/.config/google-chrome", "/usr/share/google-chrome/extensions"),
+}
+STORE_URL = "https://clients2.google.com/service/update2/crx"
+EXT_ID_RE = re.compile(r"^[a-p]{32}$")
 USER = os.environ.get("USER") or Path.home().name
 THEME_RE = re.compile(r"^[a-z0-9_][a-z0-9._+-]{0,99}$")
 THEMES_DIR = HOME / ".config/omarchy/themes"

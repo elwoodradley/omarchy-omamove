@@ -56,6 +56,14 @@ with a warning:
   offers; the shell must already be listed in `/etc/shells`.
 - **Bar layout** may only name widgets; each computer keeps its own
   token-like widget settings.
+- **Browser extensions** are the one thing written outside your home folder:
+  for each extension, a one-line file named after its 32-letter id in
+  `/usr/share/chromium/extensions` or `/usr/share/google-chrome/extensions`,
+  always with the same content, pointing at the Chrome Web Store. This is the
+  browser's documented way to pre-install an extension. A setup can therefore
+  make your browser install any Web Store extension; the names are shown
+  before you choose Apply. Only ids and names are read from the sending
+  browser's profile.
 - Nothing under `/etc`, no services, no sudoers changes, no shell commands.
 
 That limits a setup to what you could do in your own home folder and with

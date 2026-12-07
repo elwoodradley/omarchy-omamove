@@ -124,6 +124,28 @@ class Local:
                 return ""
         return self._once("login_shell", probe)
 
+    def extensions(self, browser):
+        """{id: name} of the store extensions installed in this browser's profiles. Reads ids and names only."""
+        def probe():
+            out = {}
+            root = expand(util.BROWSERS[browser][1])
+            for ext in sorted(root.glob("*/Extensions/*")) if root.is_dir() else []:
+                if not util.EXT_ID_RE.match(ext.name) or ext.name in out:
+                    continue
+                for mf in sorted(ext.glob("*/manifest.json"), reverse=True)[:1]:
+                    try:
+                        m = json.loads(mf.read_text(errors="replace")[:2_000_000])
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(m, dict) and str(m.get("update_url", "")).startswith(util.STORE_URL):
+                        name = str(m.get("short_name") or m.get("name") or "")
+                        out[ext.name] = "" if name.startswith("__MSG_") else util.clean(name, 60)
+            return out
+        return self._once("ext." + browser, probe)
+
+    def extension_listed(self, browser, ext):
+        return (Path(util.BROWSERS[browser][2]) / f"{ext}.json").is_file() or ext in self.extensions(browser)
+
     def has_theme(self, name):
         slug = name.lower().replace(" ", "-")
         if not re.fullmatch(r"[a-z0-9._-]{1,100}", slug):
@@ -288,6 +310,11 @@ def build_setup(local, options=None):
     if kept_here:
         notes.append(f"{kept_here} hardware packages (drivers, kernel, firmware) stay on this computer")
 
+    # browser extensions: the list only; the browser fetches each one fresh from its store
+    for browser in util.BROWSERS:
+        for ext, title in sorted(local.extensions(browser).items()):
+            add("extensions", f"{browser}/{ext}", "extension", browser=browser, id=ext, title=title)
+
     # config
     for raw in [p for p in util.DEFAULT_CONFIG if p not in options["extra_files"]] + options["extra_files"]:
         root = expand(raw)
@@ -337,6 +364,11 @@ def _valid_item(it, src):
         return None if section == "omarchy" and name in util.DEFAULTS and it.get("value") in util.DEFAULTS[name] else "bad default app"
     if kind == "shell":
         return None if section == "omarchy" and name == "shell" and it.get("value") in util.LOGIN_SHELLS else "bad shell"
+    if kind == "extension":
+        b, ext, title = it.get("browser"), it.get("id"), it.get("title")
+        ok = (section == "extensions" and b in util.BROWSERS and isinstance(ext, str) and util.EXT_ID_RE.match(ext)
+              and name == f"{b}/{ext}" and isinstance(title, str) and len(title) <= 60 and title.isprintable())
+        return None if ok else "bad browser extension"
     if kind == "bar":
         d = it.get("data")
         if section != "omarchy" or name != "bar" or not isinstance(d, dict) or len(json.dumps(d)) > 300000:

@@ -34,6 +34,8 @@ class FakeLocal(capture.Local):
     def has_theme_dir(self, slug): return slug in self.kw.get("have_themes", [])
     def default_app(self, what): return self.kw.get("defaults_apps", {}).get(what, "")
     def login_shell(self): return self.kw.get("shell", "bash")
+    def extensions(self, browser): return self.kw.get("ext", {}).get(browser, {})
+    def extension_listed(self, browser, ext): return ext in self.kw.get("ext_here", [])
     def plugins(self): return self.kw.get("plugins", {})
     def installed(self): return set(self.kw.get("installed", []))
     def explicit_repo(self): return set(self.kw.get("repo", []))
@@ -231,12 +233,17 @@ class Setup(unittest.TestCase):
             item("omarchy", "launcher", "default", value="firefox"),
             item("omarchy", "shell", "shell", value="/tmp/evil"),
             item("omarchy", "terminal", "default", value="kitty"),
+            item("extensions", "chromium/" + "a" * 32, "extension", browser="chromium", id="a" * 32, title="Fine"),
+            item("extensions", "chromium/../../etc/x", "extension", browser="chromium", id="../../etc/x", title=""),
+            item("extensions", "edge/" + "b" * 32, "extension", browser="edge", id="b" * 32, title=""),
+            item("extensions", "chrome/" + "c" * 32, "extension", browser="chromium", id="c" * 32, title=""),
+            item("extensions", "chrome/" + "z" * 32, "extension", browser="chrome", id="z" * 32, title=""),
             "junk", None,
         ]
         (src / "files/home/.bashrc").write_bytes(good)
         write_setup(src, items)
         setup = quiet(capture.load_setup, src)
-        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git", "omarchy:terminal"])
+        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git", "omarchy:terminal", "extensions:chromium/" + "a" * 32])
         m = json.loads((src / "setup.json").read_text())
         m["from"] = "<b>x</b>"
         (src / "setup.json").write_text(json.dumps(m))

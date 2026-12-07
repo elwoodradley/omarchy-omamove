@@ -46,6 +46,7 @@ PanelKeyCatcher {
     if (m.font !== "") parts.push(t("moves.font").arg(m.font))
     if (m.bar) parts.push(t("moves.bar"))
     parts.push(tn("moves.config", m.config))
+    if (m.extensions > 0) parts.push(tn("moves.extensions", m.extensions))
     parts.push(t("moves.defaults"))
     return parts.join(" · ")
   }

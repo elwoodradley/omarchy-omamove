@@ -12,7 +12,7 @@ from pathlib import Path
 from . import apply, capture, facts, pair, plan, util
 from .util import Fail, call, clean, collapse, paint, say, warn
 
-STAYS = "passwords, SSH keys, logins, browser profiles and your documents"
+STAYS = "passwords, SSH keys, logins, browser data (bookmarks, history, extension settings) and your documents"
 
 
 def now():
@@ -86,7 +86,7 @@ def counts(items):
     themes = {i["name"] for i in by("theme.git")} | {theme_of(i) for i in by("file") if i["section"] == "omarchy"}
     return {"apps": len(by("pkg.repo")) + len(by("pkg.aur")), "plugins": len(by("plugin")),
             "config": len([i for i in by("file") if i["section"] == "config"]),
-            "themes": len(themes - {""}), "defaults": {i["name"]: i["value"] for i in by("default") + by("shell")},
+            "themes": len(themes - {""}), "extensions": len(by("extension")), "defaults": {i["name"]: i["value"] for i in by("default") + by("shell")},
             "theme": value("theme"), "font": value("font"), "bar": bool(by("bar"))}
 
 
@@ -101,6 +101,8 @@ def describe(c):
     if c["bar"]:
         parts.append("bar layout")
     parts.append(f"{c['config']} config files")
+    if c["extensions"]:
+        parts.append(f"{c['extensions']} browser extensions")
     if c["defaults"]:
         parts.append("default " + ", ".join(f"{k} {v}" for k, v in c["defaults"].items()))
     return " · ".join(parts)
@@ -211,6 +213,10 @@ def summarize(results, setup, local):
     defaults = [f"{r['name']} {r['item']['value']}" for r in results if r["item"]["kind"] in ("default", "shell") and r["status"] == "different"]
     if defaults:
         say("  Defaults  " + ", ".join(defaults))
+    ext = [r for r in results if r["item"]["kind"] == "extension" and r["status"] == "missing"]
+    if ext:
+        say(f"  Browser   {len(ext)} extensions to add, fresh from the store and signed out: "
+            + ", ".join(clean(r["item"]["title"] or r["item"]["id"], 60) for r in ext[:8]) + (" …" if len(ext) > 8 else ""))
     cfg = line("config")
     say(f"  Config    {cfg['missing']} new files, {cfg['different']} replaced (a backup of each is kept)")
     have = local.omarchy_version()

@@ -19,6 +19,8 @@ def _state(item, local):
             return "ok", ""
         return ("different", f"{local.login_shell() or 'another shell'} here") if util.shell_path(item["value"]) \
             else ("blocked", f"{item['value']} is not installed here")
+    if kind == "extension":
+        return ("ok", "") if local.extension_listed(item["browser"], item["id"]) else ("missing", "")
     if kind == "bar":
         obj = local.shell_obj()
         if obj is None:

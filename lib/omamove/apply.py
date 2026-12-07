@@ -157,6 +157,28 @@ class Run:
             self.log(type="shell", previous=before)
         self.step(f"login shell: {res['item']['value']}", ok)
 
+    def extensions(self, todo):
+        """Name the extensions in the browser's system folder; it installs them from its store on next launch."""
+        for browser, (command, _, folder) in util.BROWSERS.items():
+            mine = [t["item"] for t in todo if t["item"]["browser"] == browser]
+            if not mine:
+                continue
+            if not util.have(command):
+                self.step(f"{len(mine)} {browser} extensions ({browser} is not installed here)", False)
+                continue
+            with tempfile.TemporaryDirectory() as tmp:
+                files = []
+                for it in mine:
+                    f = Path(tmp) / f"{it['id']}.json"
+                    f.write_text(json.dumps({"external_update_url": util.STORE_URL}) + "\n")
+                    files.append(str(f))
+                ok = (call(["sudo", "install", "-d", "-m", "755", folder]) == 0
+                      and call(["sudo", "install", "-m", "644", "-t", folder, "--"] + files) == 0)
+            if ok:
+                self.log(type="extensions", browser=browser, paths=[f"{folder}/{it['id']}.json" for it in mine])
+            names = ", ".join(it["title"] or it["id"] for it in mine[:6]) + (" and more" if len(mine) > 6 else "")
+            self.step(f"{len(mine)} {browser} extensions: {names} (they install when {browser} next starts)", ok)
+
     def look(self, res):
         item, what = res["item"], res["item"]["kind"]
         before = self.local.theme() if what == "theme" else self.local.font()
@@ -175,6 +197,7 @@ def run_plan(todo, src, local, setup):
     r.packages([t["name"] for t in by("pkg.repo")], aur=False)
     r.packages([t["name"] for t in by("pkg.aur")], aur=True)
     # look goes last, after a theme's files; default apps and the shell after the apps they name are installed
+    r.extensions(by("extension"))
     rest = by("plugin") + by("theme.git") + by("file") + by("default") + by("shell") + by("bar") + by("theme") + by("font")
     if rest:
         say(paint("\nPlugins, config and look", "bold"))
@@ -238,6 +261,8 @@ def undo(d, journal):
                 say(f"  omarchy plugin remove {a['id']}")
             elif a["type"] == "look" and a.get("previous"):
                 say(f"  omarchy {a['what']} set {json.dumps(a['previous'])}")
+            elif a["type"] == "extensions":
+                say(f"  sudo rm {' '.join(a['paths'])}   (then remove them inside {a['browser']})")
             elif a["type"] == "theme":
                 say(f"  rm -rf ~/.config/omarchy/themes/{a['slug']}")
             elif a["type"] == "default" and a.get("previous"):
