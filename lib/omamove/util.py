@@ -20,7 +20,7 @@ OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like
@@ -147,7 +147,8 @@ SECRET_DIRS = [
     "~/.aws", "~/.azure", "~/.kube", "~/.docker", "~/.config/gcloud", "~/.config/gh",
     "~/.config/op", "~/.config/1Password", "~/.config/rclone", "~/.config/hey",
     "~/.mozilla", "~/.config/mozilla", "~/.librewolf", "~/.config/librewolf",
-    "~/.config/chromium", "~/.config/BraveSoftware", "~/.config/google-chrome",
+    "~/.config/chromium", "~/.config/BraveSoftware", "~/.config/google-chrome", "~/.config/microsoft-edge",
+    "~/.zen", "~/.config/zen",
     "~/.claude", "~/.codex", "~/.local/share/omamove", "~/.config/omamove",
 ]
 SECRET_NAMES = [
@@ -204,15 +205,68 @@ DEFAULTS = {
 }
 LOGIN_SHELLS = ["bash", "fish", "zsh", "nu"]
 
-# Browsers that install extensions named in a system folder, from their own store, on next launch.
-# name: (command, profile folder, system folder). Only the ids are read from a profile, never its data.
-BROWSERS = {
-    "chromium": ("chromium", "~/.config/chromium", "/usr/share/chromium/extensions"),
-    "chrome": ("google-chrome-stable", "~/.config/google-chrome", "/usr/share/google-chrome/extensions"),
+# Browsers and their documented way to pre-install extensions from their own store.
+# Only extension ids and names are ever read from a profile, never its data.
+#
+# Chromium family: one small <id>.json per extension in a folder the browser scans at start.
+# The first folder whose parent exists is used, so each browser gets its own list.
+CHROMIUM_BROWSERS = {
+    "chromium": {"cmd": "chromium", "profiles": ["~/.config/chromium"],
+                 "dirs": ["/usr/lib/chromium/extensions", "/usr/share/chromium/extensions"]},
+    "chrome": {"cmd": "google-chrome-stable", "profiles": ["~/.config/google-chrome"],
+               "dirs": ["/opt/google/chrome/extensions", "/usr/share/google-chrome/extensions"]},
+    "brave": {"cmd": "brave", "profiles": ["~/.config/BraveSoftware/Brave-Browser"],
+              "dirs": ["/opt/brave-bin/extensions", "/opt/brave.com/brave/extensions", "/usr/share/chromium/extensions"]},
+    "brave-origin": {"cmd": "brave-origin", "profiles": ["~/.config/BraveSoftware/Brave-Origin"],
+                     "dirs": ["/opt/brave-origin-bin/extensions", "/usr/share/chromium/extensions"]},
+    "edge": {"cmd": "microsoft-edge-stable", "profiles": ["~/.config/microsoft-edge"],
+             "dirs": ["/usr/share/microsoft-edge/extensions"]},
 }
-STORE_URL = "https://clients2.google.com/service/update2/crx"
+STORES = {"chrome": "https://clients2.google.com/service/update2/crx",
+          "edge": "https://edge.microsoft.com/extensionwebstorebase/v1/crx"}
 EXT_ID_RE = re.compile(r"^[a-p]{32}$")
-USER = os.environ.get("USER") or Path.home().name
+
+# Firefox family: an ExtensionSettings entry per add-on in the system policy file. When that file
+# does not exist yet it is started from the one shipped beside the browser, because the browser
+# reads only one of the two.
+FIREFOX_BROWSERS = {
+    "firefox": {"cmd": "firefox", "profiles": ["~/.mozilla/firefox", "~/.config/mozilla/firefox"],
+                "policy": "/etc/firefox/policies/policies.json",
+                "shipped": ["/usr/lib/firefox/distribution/policies.json"]},
+    "zen": {"cmd": "zen-browser", "profiles": ["~/.zen", "~/.config/zen"],
+            "policy": "/etc/zen/policies/policies.json",
+            "shipped": ["/opt/zen-browser-bin/distribution/policies.json"]},
+}
+ADDON_ID_RE = re.compile(r"^(\{[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}|[A-Za-z0-9._-]{1,80}@[A-Za-z0-9._-]{1,80})$")
+ADDON_URL = "https://addons.mozilla.org/firefox/downloads/latest/{}/latest.xpi"
+BROWSERS = {**CHROMIUM_BROWSERS, **FIREFOX_BROWSERS}
+
+
+def ext_dir(browser):
+    dirs = CHROMIUM_BROWSERS[browser]["dirs"]
+    return next((d for d in dirs if Path(d).parent.is_dir()), dirs[-1])
+
+
+def ext_ok(browser, ext, store=None):
+    """Is this a well-formed extension entry for this browser?"""
+    if browser in CHROMIUM_BROWSERS:
+        return isinstance(ext, str) and bool(EXT_ID_RE.match(ext)) and store in STORES
+    return browser in FIREFOX_BROWSERS and isinstance(ext, str) and bool(ADDON_ID_RE.match(ext)) and store is None
+
+
+def read_policy(browser):
+    """(the policy document this browser uses now, whether it is the system one). A broken file gives (None, ...)."""
+    b = FIREFOX_BROWSERS[browser]
+    for path, system in [(b["policy"], True)] + [(p, False) for p in b["shipped"]]:
+        if Path(path).is_file():
+            try:
+                doc = json.loads(Path(path).read_text())
+            except (OSError, ValueError):
+                return None, system
+            return (doc if isinstance(doc, dict) and isinstance(doc.get("policies", {}), dict) else None), system
+    return {"policies": {}}, False
+
+
 THEME_RE = re.compile(r"^[a-z0-9_][a-z0-9._+-]{0,99}$")
 THEMES_DIR = HOME / ".config/omarchy/themes"
 MAX_ALL_THEMES_BYTES = 256 * 1024 * 1024

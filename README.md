@@ -46,10 +46,14 @@ The same from a terminal: `omamove receive` and `omamove send`.
 - **Look:** every theme you installed, the one in use, and your font. A theme
   that only exists on your computer is copied; one installed from git is
   fetched again from the same place.
-- **Browser extensions (Chromium and Chrome):** the list of extensions you
-  installed from the Chrome Web Store. The new computer's browser downloads
-  each one fresh the next time it starts, so they arrive with default
-  settings and signed out. Firefox and Brave are not covered yet.
+- **Browser extensions:** the list of extensions you installed from the
+  browser's own store, for Chromium, Chrome, Brave, Brave Origin, Edge,
+  Firefox and Zen. The same browser on the new computer downloads each one
+  fresh the next time it starts, so they arrive with default settings and
+  signed out. In Firefox and Zen this is done with the browser's policy file,
+  so the settings page says the browser is "managed by your organization" and
+  those add-ons can be turned off but not removed until you take them out of
+  that file.
 - **Defaults:** your default browser, terminal and editor (the ones
   `omarchy default` knows), and your login shell if it is bash, fish, zsh or
   nushell and is installed on the new computer.

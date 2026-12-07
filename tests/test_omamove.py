@@ -233,17 +233,25 @@ class Setup(unittest.TestCase):
             item("omarchy", "launcher", "default", value="firefox"),
             item("omarchy", "shell", "shell", value="/tmp/evil"),
             item("omarchy", "terminal", "default", value="kitty"),
-            item("extensions", "chromium/" + "a" * 32, "extension", browser="chromium", id="a" * 32, title="Fine"),
-            item("extensions", "chromium/../../etc/x", "extension", browser="chromium", id="../../etc/x", title=""),
-            item("extensions", "edge/" + "b" * 32, "extension", browser="edge", id="b" * 32, title=""),
-            item("extensions", "chrome/" + "c" * 32, "extension", browser="chromium", id="c" * 32, title=""),
-            item("extensions", "chrome/" + "z" * 32, "extension", browser="chrome", id="z" * 32, title=""),
+            item("extensions", "chromium/" + "a" * 32, "extension", browser="chromium", id="a" * 32, title="Fine", store="chrome"),
+            item("extensions", "chromium/../../etc/x", "extension", browser="chromium", id="../../etc/x", title="", store="chrome"),
+            item("extensions", "opera/" + "b" * 32, "extension", browser="opera", id="b" * 32, title="", store="chrome"),
+            item("extensions", "chrome/" + "c" * 32, "extension", browser="chromium", id="c" * 32, title="", store="chrome"),
+            item("extensions", "chrome/" + "z" * 32, "extension", browser="chrome", id="z" * 32, title="", store="chrome"),
+            item("extensions", "edge/" + "d" * 32, "extension", browser="edge", id="d" * 32, title="", store="https://example.invalid/crx"),
+            item("extensions", "brave/" + "e" * 32, "extension", browser="brave", id="e" * 32, title=""),
+            item("extensions", "firefox/uBlock0@raymondhill.net", "extension", browser="firefox", id="uBlock0@raymondhill.net", title="uBlock Origin"),
+            item("extensions", "zen/{446900e4-71c2-419f-a6a7-df9c091e268b}", "extension", browser="zen", id="{446900e4-71c2-419f-a6a7-df9c091e268b}", title=""),
+            item("extensions", "firefox/x@y/../../z", "extension", browser="firefox", id="x@y/../../z", title=""),
+            item("extensions", "firefox/a@b?evil=1", "extension", browser="firefox", id="a@b?evil=1", title=""),
+            item("extensions", "firefox/" + "f" * 32, "extension", browser="firefox", id="f" * 32, title="", store="chrome"),
             "junk", None,
         ]
         (src / "files/home/.bashrc").write_bytes(good)
         write_setup(src, items)
         setup = quiet(capture.load_setup, src)
-        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git", "omarchy:terminal", "extensions:chromium/" + "a" * 32])
+        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git", "omarchy:terminal", "extensions:chromium/" + "a" * 32,
+                          "extensions:firefox/uBlock0@raymondhill.net", "extensions:zen/{446900e4-71c2-419f-a6a7-df9c091e268b}"])
         m = json.loads((src / "setup.json").read_text())
         m["from"] = "<b>x</b>"
         (src / "setup.json").write_text(json.dumps(m))
@@ -269,6 +277,28 @@ class Setup(unittest.TestCase):
         self.assertFalse((Path(TMP) / "escape").exists())
         with self.assertRaises(util.Fail):
             pair.unpack(Path(TMP) / "nope.tar.gz", dest)
+
+
+class Browsers(unittest.TestCase):
+    def test_only_store_extensions_the_person_installed_are_listed(self):
+        ext = HOME / ".config/BraveSoftware/Brave-Browser/Default/Extensions"
+        for eid, url in (("a" * 32, util.STORES["chrome"]), ("b" * 32, "https://example.invalid/crx"), ("c" * 32, util.STORES["edge"])):
+            (ext / eid / "1.0_0").mkdir(parents=True)
+            (ext / eid / "1.0_0/manifest.json").write_text(json.dumps({"name": "N<b>" + eid[0], "update_url": url}))
+        (ext / "Temp").mkdir()
+        self.assertEqual(capture._chromium_extensions("brave"),
+                         {"a" * 32: {"title": "N<b>a", "store": "chrome"}, "c" * 32: {"title": "N<b>c", "store": "edge"}})
+        prof = HOME / ".config/mozilla/firefox/x.default"
+        prof.mkdir(parents=True)
+        amo = "https://addons.mozilla.org/firefox/downloads/file/1/x.xpi"
+        mk = lambda i, **kw: {"id": i, "type": "extension", "location": "app-profile", "signedState": 2, "sourceURI": amo,
+                              "defaultLocale": {"name": i.split("@")[0]}, **kw}
+        (prof / "extensions.json").write_text(json.dumps({"addons": [
+            mk("uBlock0@raymondhill.net"), mk("formautofill@mozilla.org", location="app-builtin-addons"),
+            mk("dark@theme", type="theme"), mk("side@loaded", sourceURI="file:///tmp/x.xpi"), mk("unsigned@x", signedState=0),
+            mk("bad id@x"), "junk"]}))
+        self.assertEqual(capture._firefox_extensions("firefox"), {"uBlock0@raymondhill.net": {"title": "uBlock0"}})
+        self.assertEqual(capture._firefox_extensions("zen"), {})
 
 
 class Move(unittest.TestCase):

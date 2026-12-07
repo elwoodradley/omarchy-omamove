@@ -56,14 +56,21 @@ with a warning:
   offers; the shell must already be listed in `/etc/shells`.
 - **Bar layout** may only name widgets; each computer keeps its own
   token-like widget settings.
-- **Browser extensions** are the one thing written outside your home folder:
-  for each extension, a one-line file named after its 32-letter id in
-  `/usr/share/chromium/extensions` or `/usr/share/google-chrome/extensions`,
-  always with the same content, pointing at the Chrome Web Store. This is the
-  browser's documented way to pre-install an extension. A setup can therefore
-  make your browser install any Web Store extension; the names are shown
-  before you choose Apply. Only ids and names are read from the sending
-  browser's profile.
+- **Browser extensions** are the one thing written outside your home folder,
+  using each browser's own way to pre-install from its store:
+  - Chromium, Chrome, Brave, Brave Origin and Edge: a one-line file named
+    after the extension's 32-letter id in that browser's extensions folder
+    (for example `/usr/lib/chromium/extensions`), pointing at the Chrome Web
+    Store or Edge Add-ons. No other address is ever written.
+  - Firefox and Zen: an `ExtensionSettings` entry per add-on in
+    `/etc/firefox/policies/policies.json` or `/etc/zen/policies/policies.json`,
+    pointing at addons.mozilla.org. Policies already in force are kept: when
+    the system file does not exist yet, it is started from the one shipped
+    beside the browser. A policy file that cannot be parsed is left alone.
+
+  A setup can therefore make your browser install any extension from its
+  official store; the names are shown before you choose Apply. Only ids and
+  names are read from the sending browser's profile.
 - Nothing under `/etc`, no services, no sudoers changes, no shell commands.
 
 That limits a setup to what you could do in your own home folder and with

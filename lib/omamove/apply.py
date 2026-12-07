@@ -158,26 +158,53 @@ class Run:
         self.step(f"login shell: {res['item']['value']}", ok)
 
     def extensions(self, todo):
-        """Name the extensions in the browser's system folder; it installs them from its store on next launch."""
-        for browser, (command, _, folder) in util.BROWSERS.items():
+        """Name the extensions the way each browser documents; it installs them from its own store on next start."""
+        for browser, b in util.BROWSERS.items():
             mine = [t["item"] for t in todo if t["item"]["browser"] == browser]
             if not mine:
                 continue
-            if not util.have(command):
-                self.step(f"{len(mine)} {browser} extensions ({browser} is not installed here)", False)
-                continue
-            with tempfile.TemporaryDirectory() as tmp:
-                files = []
-                for it in mine:
-                    f = Path(tmp) / f"{it['id']}.json"
-                    f.write_text(json.dumps({"external_update_url": util.STORE_URL}) + "\n")
-                    files.append(str(f))
-                ok = (call(["sudo", "install", "-d", "-m", "755", folder]) == 0
-                      and call(["sudo", "install", "-m", "644", "-t", folder, "--"] + files) == 0)
-            if ok:
-                self.log(type="extensions", browser=browser, paths=[f"{folder}/{it['id']}.json" for it in mine])
             names = ", ".join(it["title"] or it["id"] for it in mine[:6]) + (" and more" if len(mine) > 6 else "")
-            self.step(f"{len(mine)} {browser} extensions: {names} (they install when {browser} next starts)", ok)
+            label = f"{len(mine)} {browser} extensions: {names}"
+            if not util.have(b["cmd"]):
+                self.step(f"{label} ({browser} is not installed here)", False)
+                continue
+            ok = self._chromium_list(browser, mine) if browser in util.CHROMIUM_BROWSERS else self._firefox_policy(browser, mine)
+            self.step(f"{label} (they install when {browser} next starts)" if ok else label, ok)
+
+    def _chromium_list(self, browser, items):
+        folder = util.ext_dir(browser)
+        with tempfile.TemporaryDirectory() as tmp:
+            files = []
+            for it in items:
+                f = Path(tmp) / f"{it['id']}.json"
+                f.write_text(json.dumps({"external_update_url": util.STORES[it["store"]]}) + "\n")
+                files.append(str(f))
+            ok = (call(["sudo", "install", "-d", "-m", "755", folder]) == 0
+                  and call(["sudo", "install", "-m", "644", "-t", folder, "--"] + files) == 0)
+        if ok:
+            self.log(type="extensions", browser=browser, paths=[f"{folder}/{it['id']}.json" for it in items])
+        return ok
+
+    def _firefox_policy(self, browser, items):
+        path = util.FIREFOX_BROWSERS[browser]["policy"]
+        doc, _ = util.read_policy(browser)
+        if doc is None:
+            say(paint(f"    {browser}'s policy file here cannot be read as JSON, so it is left alone", "dim"))
+            return False
+        policies = doc.setdefault("policies", {})
+        settings = policies.setdefault("ExtensionSettings", {})
+        if not isinstance(settings, dict):
+            return False
+        added = [it["id"] for it in items if it["id"] not in settings]
+        for ext in added:
+            settings[ext] = {"installation_mode": "normal_installed", "install_url": util.ADDON_URL.format(ext)}
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "policies.json"
+            f.write_text(json.dumps(doc, indent=2) + "\n")
+            ok = call(["sudo", "install", "-D", "-m", "644", str(f), path]) == 0
+        if ok:
+            self.log(type="policy", browser=browser, path=path, ids=added)
+        return ok
 
     def look(self, res):
         item, what = res["item"], res["item"]["kind"]
@@ -263,6 +290,8 @@ def undo(d, journal):
                 say(f"  omarchy {a['what']} set {json.dumps(a['previous'])}")
             elif a["type"] == "extensions":
                 say(f"  sudo rm {' '.join(a['paths'])}   (then remove them inside {a['browser']})")
+            elif a["type"] == "policy":
+                say(f"  sudoedit {a['path']}   (remove from ExtensionSettings: {', '.join(a['ids'])})")
             elif a["type"] == "theme":
                 say(f"  rm -rf ~/.config/omarchy/themes/{a['slug']}")
             elif a["type"] == "default" and a.get("previous"):

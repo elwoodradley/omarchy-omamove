@@ -67,6 +67,42 @@ def _git_url(folder):
     return url if URL_OK(url) else None
 
 
+def _chromium_extensions(browser):
+    out = {}
+    for root in map(expand, util.CHROMIUM_BROWSERS[browser]["profiles"]):
+        for ext in sorted(root.glob("*/Extensions/*")) if root.is_dir() else []:
+            if not util.EXT_ID_RE.match(ext.name) or ext.name in out:
+                continue
+            for mf in sorted(ext.glob("*/manifest.json"), reverse=True)[:1]:
+                try:
+                    m = json.loads(mf.read_text(errors="replace")[:2_000_000])
+                except (OSError, ValueError):
+                    continue
+                store = next((k for k, u in util.STORES.items() if isinstance(m, dict) and str(m.get("update_url", "")).startswith(u)), None)
+                if store:
+                    name = str(m.get("short_name") or m.get("name") or "")
+                    out[ext.name] = {"title": "" if name.startswith("__MSG_") else util.clean(name, 60), "store": store}
+    return out
+
+
+def _firefox_extensions(browser):
+    """Add-ons the person installed from addons.mozilla.org: not built-in ones, themes, or ones put there by a policy."""
+    out = {}
+    for root in map(expand, util.FIREFOX_BROWSERS[browser]["profiles"]):
+        for f in sorted(root.glob("*/extensions.json")) if root.is_dir() else []:
+            try:
+                addons = json.loads(f.read_text(errors="replace")[:20_000_000]).get("addons", [])
+            except (OSError, ValueError, AttributeError):
+                continue
+            for a in addons if isinstance(addons, list) else []:
+                if (isinstance(a, dict) and a.get("type") == "extension" and a.get("location") == "app-profile"
+                        and a.get("signedState") == 2 and str(a.get("sourceURI", "")).startswith("https://addons.mozilla.org/")
+                        and util.ADDON_ID_RE.match(str(a.get("id", ""))) and a["id"] not in out):
+                    name = a.get("defaultLocale", {}).get("name", "") if isinstance(a.get("defaultLocale"), dict) else ""
+                    out[a["id"]] = {"title": util.clean(str(name), 60)}
+    return out
+
+
 class Local:
     """Lazy, cached view of this computer. Tests replace the probes."""
 
@@ -125,26 +161,19 @@ class Local:
         return self._once("login_shell", probe)
 
     def extensions(self, browser):
-        """{id: name} of the store extensions installed in this browser's profiles. Reads ids and names only."""
-        def probe():
-            out = {}
-            root = expand(util.BROWSERS[browser][1])
-            for ext in sorted(root.glob("*/Extensions/*")) if root.is_dir() else []:
-                if not util.EXT_ID_RE.match(ext.name) or ext.name in out:
-                    continue
-                for mf in sorted(ext.glob("*/manifest.json"), reverse=True)[:1]:
-                    try:
-                        m = json.loads(mf.read_text(errors="replace")[:2_000_000])
-                    except (OSError, ValueError):
-                        continue
-                    if isinstance(m, dict) and str(m.get("update_url", "")).startswith(util.STORE_URL):
-                        name = str(m.get("short_name") or m.get("name") or "")
-                        out[ext.name] = "" if name.startswith("__MSG_") else util.clean(name, 60)
-            return out
-        return self._once("ext." + browser, probe)
+        """{id: {"title", "store"}} of the store extensions installed in this browser. Reads ids and names only."""
+        return self._once("ext." + browser, lambda: (_chromium_extensions if browser in util.CHROMIUM_BROWSERS
+                                                     else _firefox_extensions)(browser))
 
     def extension_listed(self, browser, ext):
-        return (Path(util.BROWSERS[browser][2]) / f"{ext}.json").is_file() or ext in self.extensions(browser)
+        """Already installed in this browser here, or already named for it."""
+        if ext in self.extensions(browser):
+            return True
+        if browser in util.CHROMIUM_BROWSERS:
+            return any((Path(d) / f"{ext}.json").is_file() for d in util.CHROMIUM_BROWSERS[browser]["dirs"])
+        doc, _ = util.read_policy(browser)
+        settings = (doc or {}).get("policies", {}).get("ExtensionSettings")
+        return isinstance(settings, dict) and ext in settings
 
     def has_theme(self, name):
         slug = name.lower().replace(" ", "-")
@@ -312,8 +341,8 @@ def build_setup(local, options=None):
 
     # browser extensions: the list only; the browser fetches each one fresh from its store
     for browser in util.BROWSERS:
-        for ext, title in sorted(local.extensions(browser).items()):
-            add("extensions", f"{browser}/{ext}", "extension", browser=browser, id=ext, title=title)
+        for ext, info in sorted(local.extensions(browser).items()):
+            add("extensions", f"{browser}/{ext}", "extension", browser=browser, id=ext, **info)
 
     # config
     for raw in [p for p in util.DEFAULT_CONFIG if p not in options["extra_files"]] + options["extra_files"]:
@@ -366,7 +395,7 @@ def _valid_item(it, src):
         return None if section == "omarchy" and name == "shell" and it.get("value") in util.LOGIN_SHELLS else "bad shell"
     if kind == "extension":
         b, ext, title = it.get("browser"), it.get("id"), it.get("title")
-        ok = (section == "extensions" and b in util.BROWSERS and isinstance(ext, str) and util.EXT_ID_RE.match(ext)
+        ok = (section == "extensions" and b in util.BROWSERS and util.ext_ok(b, ext, it.get("store"))
               and name == f"{b}/{ext}" and isinstance(title, str) and len(title) <= 60 and title.isprintable())
         return None if ok else "bad browser extension"
     if kind == "bar":
