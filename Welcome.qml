@@ -15,7 +15,13 @@ PanelWindow {
   property real toX: width / 2
   property real toY: 0
   property string label: ""
-  property color tint: Commons.Color.accent
+  // Its own vivid colours on every theme: a hot orange head burning down to purple.
+  readonly property color hot: "#ff7a00"
+  readonly property color cool: "#a12bff"
+  function blend(k) {
+    k = Math.max(0, Math.min(1, k))
+    return Qt.rgba(hot.r + (cool.r - hot.r) * k, hot.g + (cool.g - hot.g) * k, hot.b + (cool.b - hot.b) * k, 1)
+  }
   signal landed()
   signal finished()
 
@@ -42,25 +48,25 @@ PanelWindow {
 
   // Tail: dots that sit a little further back along the same curve.
   Repeater {
-    model: 64
+    model: 120
     Rectangle {
       required property int index
-      readonly property real u: win.t - index * 0.0055
-      readonly property real fade: 1 - index / 64
+      readonly property real u: win.t - index * 0.0032
+      readonly property real fade: 1 - index / 120
       visible: u > 0 && win.t < 1
-      width: Math.max(1, win.unit * 7 * fade)
+      width: Math.max(win.unit * 2.5, win.unit * 12 * fade)
       height: width
       radius: width / 2
       x: win.px(u) - width / 2
       y: win.py(u) - height / 2
-      color: win.tint
-      opacity: win.cometOpacity * fade * fade * 0.75
+      color: win.blend(index / 45)
+      opacity: win.cometOpacity * Math.pow(fade, 0.8) * 0.95
     }
   }
 
   // Head: a white-hot core inside two soft halos.
   Repeater {
-    model: [{ size: 30, alpha: 0.10, white: false }, { size: 18, alpha: 0.28, white: false }, { size: 8, alpha: 1, white: true }]
+    model: [{ size: 34, alpha: 0.14, white: false }, { size: 20, alpha: 0.4, white: false }, { size: 9, alpha: 1, white: true }]
     Rectangle {
       required property var modelData
       visible: win.t < 1
@@ -69,7 +75,7 @@ PanelWindow {
       radius: width / 2
       x: win.px(win.t) - width / 2
       y: win.py(win.t) - height / 2
-      color: modelData.white ? Qt.lighter(win.tint, 1.7) : win.tint
+      color: modelData.white ? "#fff3dc" : win.hot
       opacity: win.cometOpacity * modelData.alpha
     }
   }
@@ -88,7 +94,7 @@ PanelWindow {
       y: win.toY - height / 2
       color: "transparent"
       border.width: Math.max(1, win.unit * 2 * (1 - b))
-      border.color: win.tint
+      border.color: index === 0 ? win.hot : win.cool
       opacity: 1 - b
     }
   }
@@ -103,8 +109,8 @@ PanelWindow {
     x: Math.max(win.unit * 8, Math.min(win.width - width - win.unit * 8, win.toX - width / 2))
     y: win.toY < win.height / 2 ? win.toY + gap : win.toY - gap - height
     color: Commons.Color.popups.background
-    border.width: 1
-    border.color: win.tint
+    border.width: Math.max(1, Math.round(win.unit * 1.5))
+    border.color: win.hot
     opacity: win.labelOpacity
     scale: 0.92 + 0.08 * win.labelOpacity
     visible: opacity > 0 && win.label !== ""

@@ -140,7 +140,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.glyph
-    foreground: root.attention ? Commons.Color.accent : root.barForeground
+    foreground: root.attention ? "#ff7a00" : root.barForeground
     scale: 1
     SequentialAnimation on scale {
       running: root.attention
