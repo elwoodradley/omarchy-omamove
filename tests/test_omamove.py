@@ -175,6 +175,7 @@ class Setup(unittest.TestCase):
                           plugins={"omarchy.clock": {"enabled": True, "first_party": True, "url": None},
                                    "acme.music": {"enabled": True, "first_party": False, "url": "https://example.invalid/m.git"},
                                    "acme.local": {"enabled": True, "first_party": False, "url": None},
+                                   "acme.off": {"enabled": False, "first_party": False, "url": "https://example.invalid/off.git"},
                                    util.PLUGIN_ID: {"enabled": True, "first_party": False, "url": "https://example.invalid/o.git"}})
         opts = {"extra_files": ["~/.config/hypr/monitors.lua", "~/.ssh/config", "/etc/passwd", "~/../x"], "skip_packages": ["skipme"], "include_hardware": False}
         manifest, files, notes = capture.build_setup(local, opts)
@@ -191,7 +192,8 @@ class Setup(unittest.TestCase):
         self.assertNotIn("omarchy:editor", keys)
         self.assertNotIn("apiToken", json.dumps(manifest), "token-like bar settings never leave")
         self.assertEqual(len(files), 7)
-        self.assertEqual(len(notes), 7, notes)
+        self.assertEqual(len(notes), 8, notes)
+        self.assertIn("1 plugin you turned off stays here", notes)
         with_hw, _, _ = capture.build_setup(local, {"extra_files": [], "skip_packages": [], "include_hardware": True})
         self.assertIn("packages.repo:vulkan-radeon", {i["key"] for i in with_hw["items"]})
 

@@ -369,13 +369,20 @@ def build_setup(local, options=None):
         notes.append(f"{left} themes are too large to send and stay here")
 
     # plugins: third-party ones by git URL; which built-in ones are on is part of the bar
+    off = 0
     for pid, p in sorted(local.plugins().items()):
         if p["first_party"] or pid == util.PLUGIN_ID:      # the new computer already has omamove: it is receiving with it
+            continue
+        if not p["enabled"]:                               # turned off here, so not wanted there
+            off += 1
             continue
         if not p["url"]:
             notes.append(f"plugin {pid} has no git address; it cannot be installed elsewhere")
             continue
         add("plugins", pid, "plugin", url=p["url"], enabled=p["enabled"])
+
+    if off:
+        notes.append(f"{off} plugin{'s' if off != 1 else ''} you turned off stay{'s' if off == 1 else ''} here")
 
     # apps: what you installed, minus Omarchy's own and anything tied to this hardware
     skip = set(options["skip_packages"]) | local.default_pkgs()

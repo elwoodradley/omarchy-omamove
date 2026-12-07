@@ -46,7 +46,8 @@ The same from a terminal: `omamove receive` and `omamove send`.
 ### What moves
 
 - **Apps:** the packages you installed yourself, from the repos and the AUR.
-- **Plugins:** third-party plugins, by their git address.
+- **Plugins:** the third-party plugins you have turned on, by their git
+  address. Ones you turned off stay behind.
 - **Look:** every theme you installed, the one in use, and your font. A theme
   that only exists on your computer is copied; one installed from git is
   fetched again from the same place.
