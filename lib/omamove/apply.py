@@ -13,9 +13,7 @@ from .util import call, collapse, paint, run, say
 
 def _write_home(data, dest, mode):
     """Write a file under the home folder, atomically. Never follows a path out of it, never into a secret place."""
-    dest = Path(dest)
-    if dest.is_symlink():
-        dest = dest.resolve()
+    dest = util.real_path(dest)              # a symlinked folder on the way must not lead somewhere it should not
     if not util.inside(dest.parent, util.HOME) or util.secret_reason(dest):
         return False
     try:
@@ -33,6 +31,17 @@ def _write_home(data, dest, mode):
         if os.path.exists(tmp):
             os.unlink(tmp)
         return False
+
+
+def _drop_outside_links(folder):
+    """A fetched theme may not contain links that point out of its own folder."""
+    root = folder.resolve()
+    for p in list(folder.rglob("*")):
+        if p.is_symlink():
+            try:
+                p.resolve().relative_to(root)
+            except (ValueError, OSError):
+                p.unlink(missing_ok=True)
 
 
 class Run:
@@ -89,6 +98,8 @@ class Run:
     def file(self, res):
         item = res["item"]
         dest = util.expand(item["path"])
+        if util.code_reason(util.real_path(dest)) or util.secret_reason(util.real_path(dest)):
+            return self.step(item["path"] + " (it leads somewhere a setup may not write)", False)
         data = read_file(self.src / item["store"], util.MAX_ASSET_BYTES)
         if not isinstance(data, bytes) or util.sha256(data) != item["sha256"]:
             return self.step(item["path"] + " (the copy in the setup is damaged)", False)
@@ -113,11 +124,13 @@ class Run:
         if obj is None or not isinstance(existing, bytes):
             return self.step("bar layout (this computer's bar settings cannot be read)", False)
         known = set(capture.Local().plugins())          # after any plugins this move just added
-        want = capture.bar_filter(res["item"]["data"], known)
+        want = capture.bar_safe(capture.bar_filter(res["item"]["data"], known))
         have = capture.bar_state(obj)
         # A widget keeps this computer's own token-like settings wherever it ends up on the bar.
         mine = {e["id"]: e for entries in list(have["layout"].values()) + [have["plugins"]] for e in entries}
-        keep = lambda entries: [util.restore(e, mine.get(e["id"])) for e in entries]
+        # Omarchy's own widgets take the sender's plain settings; any other widget keeps the settings it has here.
+        keep = lambda entries: [util.restore(e, mine.get(e["id"])) if e["id"].startswith("omarchy.") else dict(mine.get(e["id"]) or e)
+                                for e in entries]
         new = dict(obj)
         new["bar"] = dict(obj["bar"]) if isinstance(obj.get("bar"), dict) else {}
         new["bar"]["layout"] = {section: keep(entries) for section, entries in want["layout"].items()}
@@ -149,6 +162,7 @@ class Run:
         util.THEMES_DIR.mkdir(parents=True, exist_ok=True)
         for slug, ok in progress.clone_all("Themes", jobs).items():
             if ok:
+                _drop_outside_links(util.THEMES_DIR / slug)
                 self.log(type="theme", slug=slug)
             else:
                 self.failed.append(f"theme {slug}")

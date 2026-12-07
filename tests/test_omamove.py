@@ -140,6 +140,31 @@ class Pairing(unittest.TestCase):
         with self.assertRaises(util.Fail):
             pair.send("127.0.0.1", fp, secret, bundle, "old", {})
 
+    def test_nonsense_cannot_stop_the_receiver(self):
+        fp, secret, box, t = self.start()
+        for hello in (b'{"omamove":1,"secret":"\\ud800"}\n', b"[" * 60000 + b"\n", b'{"omamove":1,"secret":["x"]}\n', b"\xff\xfe\n"):
+            tls = pair._connect("127.0.0.1", fp)
+            tls.sendall(hello)
+            try:
+                tls.recv(100)
+            except OSError:
+                pass
+            tls.close()
+        slow = pair._connect("127.0.0.1", fp)              # says nothing at all: must not hold the door for long
+        bundle = Path(TMP) / "n.tar.gz"
+        bundle.write_bytes(b"y" * 1000)
+        started = __import__("time").monotonic()
+        reply = None
+        while reply is None and __import__("time").monotonic() - started < 25:
+            try:
+                reply = pair.send("127.0.0.1", fp, secret, bundle, "old", {})
+            except util.Fail:
+                pass
+        slow.close()
+        t.join(10)
+        self.assertEqual((reply or {}).get("name"), "new", box)
+        self.assertNotIn("fail", box)
+
     def test_oversized_offer_is_refused(self):
         fp, secret, box, t = self.start()
         tls = pair._connect("127.0.0.1", fp)
@@ -387,7 +412,8 @@ class Move(unittest.TestCase):
             got = json.loads(util.SHELL_JSON.read_text())
             self.assertEqual(got["idle"], {"lock": 300}, "everything outside the bar is left alone")
             self.assertEqual(got["bar"]["position"], "top")
-            self.assertEqual(got["bar"]["layout"], {"left": [{"id": "acme.music", "clientId": "abc", "apiToken": "MINE"}], "center": [{"id": "gd.time"}]})
+            self.assertEqual(got["bar"]["layout"], {"left": [{"id": "acme.music", "apiToken": "MINE"}], "center": [{"id": "gd.time"}]},
+                             "a widget that is not Omarchy's own is only named: it keeps the settings it has here")
             self.assertEqual(got["disabledPlugins"], ["omarchy.clock"])
             self.assertEqual([r["status"] for r in plan.build(setup, FakeLocal(plugins=known, installed=["git"]))], ["ok"] * 4)
             d, journal = apply.last_journal()
@@ -398,6 +424,62 @@ class Move(unittest.TestCase):
             self.assertEqual(apply.last_journal(), (None, None))
         finally:
             capture.Local.plugins = real
+
+    def test_a_bar_layout_cannot_carry_commands(self):
+        src = Path(tempfile.mkdtemp(dir=TMP))
+        bar = {"layout": {"right": [
+            {"id": "omarchy.clock", "format": "HH:mm", "exec": "touch /tmp/x", "source": "/tmp/x.qml", "type": "command",
+             "interval": 5, "onClick": "x", "onRightClick": "x", "runCommand": "x"},
+            {"id": "acme.music", "exec": "touch /tmp/x", "command": "x", "volume": 3}]}, "plugins": [{"id": "acme.svc", "script": "x"}],
+            "disabledPlugins": []}
+        write_setup(src, [item("omarchy", "bar", "bar", data=bar)])
+        data = quiet(capture.load_setup, src)["items"][0]["data"]
+        self.assertEqual(data, {"layout": {"right": [{"id": "omarchy.clock", "format": "HH:mm"}, {"id": "acme.music"}]},
+                                "plugins": [{"id": "acme.svc"}], "disabledPlugins": []})
+
+    def test_a_setup_cannot_write_where_code_runs_by_itself(self):
+        src = Path(tempfile.mkdtemp(dir=TMP))
+        good = b"x\n"
+        paths = ["~/.config/omarchy/shell.json", "~/.config/omarchy/plugins/a.b/BarWidget.qml", "~/.config/omarchy/hooks/theme-set",
+                 "~/.config/autostart/x.desktop", "~/.config/systemd/user/x.service", "~/.config/environment.d/x.conf",
+                 "~/.local/bin/sudo", "~/.local/share/mise/shims/sudo", "~/.local/share/omarchy/bin/omarchy",
+                 "~/.local/share/applications/x.desktop", "~/.config/chromium-flags.conf", "~/.pam_environment", "~/.config/ok/app.conf"]
+        items = []
+        for p in paths:
+            (src / "files/home" / p[2:]).parent.mkdir(parents=True, exist_ok=True)
+            (src / "files/home" / p[2:]).write_bytes(good)
+            items.append(item("config", p, "file", path=p, store="files/home/" + p[2:], sha256=util.sha256(good), mode=0o4777))
+        write_setup(src, items)
+        got = quiet(capture.load_setup, src)["items"]
+        self.assertEqual([(i["path"], oct(i["mode"])) for i in got], [("~/.config/ok/app.conf", "0o755")])
+
+    def test_a_linked_folder_cannot_lead_a_write_into_a_secret_place(self):
+        (HOME / ".ssh").mkdir(exist_ok=True)
+        theme = util.THEMES_DIR / "linky"
+        theme.mkdir(parents=True, exist_ok=True)
+        os.symlink(HOME / ".ssh", theme / "backgrounds")
+        os.symlink(theme / "colors.toml", theme / "inside-link")
+        target = theme / "backgrounds/authorized_keys"
+        self.assertFalse(apply._write_home(b"ssh-ed25519 AAAA attacker", target, 0o644))
+        self.assertFalse((HOME / ".ssh/authorized_keys").exists())
+        src = Path(tempfile.mkdtemp(dir=TMP))
+        p = "~/.config/omarchy/themes/linky/backgrounds/authorized_keys"
+        (src / "files/home" / p[2:]).parent.mkdir(parents=True)
+        (src / "files/home" / p[2:]).write_bytes(b"k")
+        write_setup(src, [item("omarchy", p, "file", path=p, store="files/home/" + p[2:], sha256=util.sha256(b"k"), mode=0o644)])
+        self.assertEqual(quiet(capture.load_setup, src)["items"], [], "refused before it is ever shown")
+        apply._drop_outside_links(theme)
+        self.assertEqual((os.path.lexists(theme / "backgrounds"), os.path.lexists(theme / "inside-link")), (False, True))
+
+    def test_tokens_in_shell_config_are_noticed(self):
+        for line in (b"export OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwx\n", b"export AWS_SECRET_ACCESS_KEY='abcdEFGH1234abcd'\n",
+                     b"set -Ux GITLAB_TOKEN glpat-abcdefghijklmnopqrst\n", b"alias db='psql postgres://me:hunter22@db.example/x'\n",
+                     b"x=tskey-auth-abcdefghijklmnop\n", b"my_password=correcthorse1\n"):
+            self.assertTrue(util.secret_content(line), line)
+        for line in (b"export EDITOR=nvim\nexport PATH=$HOME/bin:$PATH\n", b"export GITHUB_TOKEN=$(gh auth token)\n",
+                     b"# set your API_KEY in ~/.env\n", b"url = https://github.com/x/y.git\n"):
+            self.assertFalse(util.secret_content(line), line)
+        self.assertEqual(util.scrub({"id": "a", "auth": "x", "sessionCookie": "y", "webhookUrl": "z", "format": "HH"}), {"id": "a", "format": "HH"})
 
     def test_a_file_is_never_written_outside_home_or_into_a_secret_place(self):
         self.assertFalse(apply._write_home(b"x", "/tmp/omamove-should-not-exist", 0o644))

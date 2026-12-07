@@ -38,8 +38,25 @@ def bar_filter(state, known):
     }
 
 
+# Settings the bar itself turns into a command, a QML file or a click action. They never travel.
+BAR_UNSAFE = re.compile(r"^(type|exec|source|interval|on[A-Z_].*)$|command|script|cmd", re.I)
+
+
+def bar_entry(e):
+    """One bar entry as it may travel: Omarchy's own widgets keep their plain settings; any other widget is only named."""
+    if not e["id"].startswith("omarchy."):
+        return {"id": e["id"]}
+    return {k: v for k, v in e.items() if k == "id" or not BAR_UNSAFE.search(str(k))}
+
+
+def bar_safe(state):
+    return {"layout": {s: [bar_entry(e) for e in entries] for s, entries in state["layout"].items()},
+            "plugins": [bar_entry(e) for e in state["plugins"]],
+            "disabledPlugins": list(state["disabledPlugins"])}
+
+
 def bar_canon(state):
-    return json.dumps(util.scrub(state), sort_keys=True)
+    return json.dumps(util.scrub(bar_safe(state)), sort_keys=True)
 
 
 def read_file(path, limit=util.MAX_FILE_BYTES):
@@ -309,6 +326,9 @@ def build_setup(local, options=None):
         if why:
             notes.append(f"{shown}: {why}; secrets never move")
             return
+        if util.code_reason(path):
+            notes.append(f"{shown}: {util.code_reason(path)}; left out")
+            return
         data = read_file(path, limit)
         if data is None:
             return
@@ -340,7 +360,7 @@ def build_setup(local, options=None):
         add("omarchy", "font", "font", value=local.font())
     shell = local.shell_obj()
     if shell is not None:
-        add("omarchy", "bar", "bar", data=util.scrub(bar_state(shell)))
+        add("omarchy", "bar", "bar", data=util.scrub(bar_safe(bar_state(shell))))
     for what in ("browser", "terminal", "editor"):
         if local.default_app(what):
             add("omarchy", what, "default", value=local.default_app(what))
@@ -497,8 +517,10 @@ def _valid_item(it, src):
             if (section != "config" or base != "base/home/" + path[2:] or bp.is_symlink() or not bp.is_file()
                     or not util.inside(bp, Path(src) / "base") or not isinstance(it.get("base_sha256"), str)):
                 return "bad merge base"
-        why = util.secret_reason(expand(path))
-        return f"secret path ({why})" if why else None
+        why = util.secret_reason(expand(path)) or util.secret_reason(util.real_path(expand(path)))
+        if why:
+            return f"secret path ({why})"
+        return util.code_reason(expand(path)) or util.code_reason(util.real_path(expand(path)))
     return "unknown kind"
 
 
@@ -537,8 +559,11 @@ def load_setup(src):
             continue
         seen.add(it["key"])
         if it["kind"] == "file":
-            it["mode"] = it["mode"] & 0o777
+            it["mode"] = it["mode"] & 0o755           # never group- or world-writable, never setuid
             _merge_item(it, Path(src))
+        if it["kind"] == "bar":
+            it["data"] = bar_safe(bar_state({"bar": {"layout": it["data"]["layout"]}, "plugins": it["data"]["plugins"],
+                                             "disabledPlugins": it["data"]["disabledPlugins"]}))
         good.append(it)
     return {
         "items": good,

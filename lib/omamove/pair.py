@@ -99,17 +99,19 @@ def _send(tls, obj):
     tls.sendall((json.dumps(obj) + "\n").encode())
 
 
-def _recv(tls, limit=65536):
-    """One JSON line, or None for a connection that said nothing sensible."""
-    buf = bytearray()
+def _recv(tls, limit=65536, seconds=10):
+    """One JSON line, or None for a connection that said nothing sensible in time."""
+    buf, until = bytearray(), time.monotonic() + seconds
     while len(buf) < limit:
+        if time.monotonic() > until:
+            return None
         ch = tls.recv(1)
         if not ch:
             break
         if ch == b"\n":
             try:
                 obj = json.loads(buf.decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, RecursionError):
                 return None
             return obj if isinstance(obj, dict) else None
         buf += ch
@@ -132,17 +134,19 @@ def receive(folder, cert, key, secret, my_name, my_facts, progress=None, wait=WA
                 conn, _ = server.accept()
             except socket.timeout:
                 continue
-            conn.settimeout(15)
+            conn.settimeout(5)
             try:
                 tls = ctx.wrap_socket(conn, server_side=True)
             except (ssl.SSLError, OSError):
                 conn.close()
                 continue
             try:
-                hello = _recv(tls, 262144)
+                hello = _recv(tls, 65536)
                 if not hello or hello.get("omamove") != 1:
                     continue                                   # a sender only checking who we are
-                if not hmac.compare_digest(str(hello.get("secret", "")).encode(), secret.encode()):
+                offered = hello.get("secret")
+                offered = offered if isinstance(offered, str) and offered.isascii() and len(offered) <= 64 else ""
+                if not hmac.compare_digest(offered.encode(), secret.encode()):
                     wrong += 1
                     _send(tls, {"ok": False})
                     if wrong >= MAX_WRONG:
@@ -167,7 +171,7 @@ def receive(folder, cert, key, secret, my_name, my_facts, progress=None, wait=WA
                             progress(got, size)
                 _send(tls, {"ok": True, "facts": my_facts})
                 return {"from": sender, "facts": hello.get("facts") if isinstance(hello.get("facts"), dict) else {}, "bundle": bundle}
-            except (ssl.SSLError, OSError):
+            except (ssl.SSLError, OSError, ValueError, RecursionError):
                 continue
             finally:
                 try:

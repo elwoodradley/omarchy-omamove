@@ -73,7 +73,8 @@ The same from a terminal: `omamove receive` and `omamove send`.
 ### What stays
 
 - **Passwords, SSH keys, tokens, logins, keyrings and browser profiles.** They
-  are refused by path, by file name and by content, even if you ask for them.
+  are refused by path and by file name, and config files that look like they
+  hold a token or password are left out and named, even if you ask for them.
   That includes bookmarks, history and each extension's settings and login:
   they live in the same folder as your cookies and saved passwords. Sign in
   to your browser's own sync to bring those over.
@@ -99,6 +100,9 @@ were added if you want those gone too.
 | Both computers are in your Tailscale network | Nothing extra: the sender also checks your own online Tailscale computers |
 | Different networks otherwise | The sender asks for the new computer's address, which is shown under the code (or `omamove send --host <address>`) |
 | No network at all | `omamove send --file setup.tar.gz`, carry the file over, then `omamove receive --file setup.tar.gz` |
+
+A setup file is not encrypted or signed: keep it to yourself and only receive
+one you made.
 
 ### Options
 

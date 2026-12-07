@@ -21,7 +21,7 @@ OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like
@@ -166,8 +166,28 @@ SECRET_CONTENT = re.compile(
     rb"|\bAKIA[0-9A-Z]{16}\b"
     rb"|\bsk-ant-[A-Za-z0-9_-]{20,}"
     rb"|\bsk-[A-Za-z0-9]{40,}"
+    rb"|\bsk-proj-[A-Za-z0-9_-]{20,}"
+    rb"|\b[sr]k_live_[A-Za-z0-9]{16,}"
+    rb"|\bglpat-[A-Za-z0-9_-]{16,}"
+    rb"|\bAIza[0-9A-Za-z_-]{30,}"
+    rb"|\bhf_[A-Za-z0-9]{30,}"
+    rb"|\bnpm_[A-Za-z0-9]{30,}"
+    rb"|\btskey-[A-Za-z0-9-]{16,}"
+    rb"|[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:[^/\s:@'\"]{3,}@"                                  # scheme://user:password@host
+    # NAME_TOKEN=value, export API_KEY="value", set -x SECRET value ... with a real value, not a $reference
+    rb"|(?im:^)\s*(?:export\s+|set\s+-\w+\s+|setenv\s+)?\w*(?i:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY)\w*[= \t]+[\"']?[^\s\"'$]{8,}"
 )
-SECRET_KEY = re.compile(r"token|secret|passw(or)?d|api[-_]?key|credential|bearer|private[-_]?key", re.I)
+SECRET_KEY = re.compile(r"token|secret|passw(or)?d|api[-_]?key|credential|bearer|private[-_]?key|auth|cookie|session|webhook|\bpat\b", re.I)
+
+# Places that run code on their own, or that Omarchy and omamove manage themselves. A setup may put
+# config in your home folder, but never here, even when asked to with extra_files.
+CODE_DIRS = [
+    "~/.config/omarchy/plugins", "~/.config/omarchy/hooks", "~/.config/omarchy/bar", "~/.config/omarchy/extensions",
+    "~/.config/autostart", "~/.config/systemd", "~/.config/environment.d",
+    "~/.local/bin", "~/.local/share/applications", "~/.local/share/mise", "~/.local/share/omarchy", "~/.local/state/omarchy",
+]
+CODE_FILES = ["~/.config/omarchy/shell.json", "~/.pam_environment"]
+CODE_NAMES = ["*-flags.conf"]
 
 # Packages every computer already has the right version of for its own hardware,
 # plus Omarchy's own packages and the base system. They stay where they are.
@@ -303,6 +323,29 @@ def secret_reason(path):
         if fnmatch.fnmatch(p.name.lower(), pat):
             return f"name matches {pat}"
     return None
+
+
+def code_reason(path):
+    """Why a setup may never write this home path, or None."""
+    p = Path(os.path.normpath(str(expand(path))))
+    for d in CODE_DIRS:
+        root = expand(d)
+        if p == root or root in p.parents:
+            return f"inside {d}, which runs code or belongs to Omarchy"
+    if any(p == expand(f) for f in CODE_FILES) or (p.parent == expand("~/.config") and any(fnmatch.fnmatch(p.name, n) for n in CODE_NAMES)):
+        return "a file Omarchy manages itself"
+    return None
+
+
+def real_path(path):
+    """Where a write to this path would really land, following every symlink on the way."""
+    p = Path(path)
+    return (p.resolve() if p.is_symlink() else p.parent.resolve() / p.name)
+
+
+def is_default_config(shown):
+    """Is this ~/path one of the config files omamove moves without being asked?"""
+    return any(shown == d or shown.startswith(d + "/") for d in DEFAULT_CONFIG)
 
 
 def secret_content(data):

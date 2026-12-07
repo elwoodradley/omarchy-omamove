@@ -43,9 +43,15 @@ does not.
 Every entry is checked before it is shown, and entries that fail are dropped
 with a warning:
 
-- **Files** must be plain paths under your home folder, never under `~/.ssh`,
-  keyrings, browser profiles or other credential locations, never a symlink
-  target outside home, and the stored copy must match its recorded hash.
+- **Files** must be plain paths under your home folder. They are refused if
+  they are, or lead through a linked folder into, a credential location
+  (`~/.ssh`, keyrings, browser profiles and the like) or a place that runs
+  code by itself or that Omarchy manages: `~/.config/omarchy/shell.json`,
+  Omarchy plugins and hooks, autostart, systemd user units, `environment.d`,
+  `~/.local/bin`, app launchers, and browser flag files. The stored copy must
+  match its recorded hash, and no file arrives writable by others or setuid.
+  Any file outside the usual config set is listed by name before you choose
+  Apply, as is every git address a plugin or theme is fetched from.
 - **Packages** must be plain package names; they go to `pacman` or `yay` after
   `--`.
 - **Plugins** are installed only through `omarchy plugin add`, without
@@ -54,8 +60,11 @@ with a warning:
   checked name, after Omarchy's own address check. They are not switched to.
 - **Default apps and login shell** must be one of the fixed choices Omarchy
   offers; the shell must already be listed in `/etc/shells`.
-- **Bar layout** may only name widgets; each computer keeps its own
-  token-like widget settings.
+- **Bar layout** names widgets and where they sit. Omarchy's own widgets also
+  bring their plain settings (a clock format, a city list), with every
+  setting the bar could turn into a command, a script or a click action
+  removed. Any other widget is only named, and keeps the settings it has on
+  the receiving computer, including its tokens.
 - **Browser extensions** are the one thing written outside your home folder,
   using each browser's own way to pre-install from its store:
   - Chromium, Chrome, Brave, Brave Origin and Edge: a one-line file named
@@ -84,6 +93,28 @@ profiles), files whose names look like keys or tokens, any file whose content
 looks like a private key or access token, and token-like keys in the bar
 settings. These checks are heuristics; look at what `omamove send` lists
 before sending if a config file of yours holds a secret.
+
+## A setup carried as a file
+
+`omamove send --file` writes the setup to a file that is neither encrypted nor
+signed. Anyone who can read it sees your config and app list, and anyone who
+can change it before `omamove receive --file` decides what is installed on the
+new computer. Carry it yourself, and do not receive a file you did not make.
+
+## What these checks do not promise
+
+A setup you accept can still run code as you: that is what installing apps and
+replacing `.bashrc` or Hyprland config means. The checks above keep a setup to
+the places and names shown on the review screen; they do not make a stranger's
+setup safe. The secret detection on the sending side looks for well-known
+token formats, `NAME_TOKEN=value` style lines and passwords inside addresses.
+It cannot recognise every secret, so read what `omamove send` lists if one of
+your config files holds something private.
+
+This design was reviewed once by an independent automated pass, which found
+and led to fixes for a bar-layout command injection, a write through a linked
+folder, unrestricted config destinations, and ways to stall pairing. That
+review did not finish, so treat it as partial.
 
 ## Reporting a problem
 

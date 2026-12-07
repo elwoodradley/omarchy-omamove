@@ -237,6 +237,16 @@ def summarize(results, setup, local):
     cfg = line("config")
     say(f"  Config    {cfg['missing']} new files, {cfg['different']} replaced (a backup of each is kept)")
     todo_files = [r["item"] for r in results if r["item"]["kind"] == "file" and r["status"] in ("missing", "different")]
+    other = [i["path"] for i in todo_files if i["section"] == "config" and not util.is_default_config(i["path"])]
+    if other:
+        say("  Also      " + f"{len(other)} files outside the usual config set:")
+        for path in other[:25]:
+            say(f"            {clean(path, 120)}")
+        if len(other) > 25:
+            say(f"            … and {len(other) - 25} more")
+    gits = [r["item"] for r in results if r["item"]["kind"] in ("plugin", "theme.git") and r["status"] == "missing"]
+    if gits:
+        say(paint("  Fetched from: " + ", ".join(sorted({clean(i["url"], 100) for i in gits})[:40]), "dim"))
     merged = [i for i in todo_files if i.get("merge") in ("clean", "yours")]
     if merged:
         say(paint(f"            {len(merged)} of them are your changes merged into this computer's newer Omarchy defaults", "dim"))
