@@ -4,7 +4,7 @@ const path = require("path")
 const assert = require("assert")
 
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
-const M = new Function(src + "\nreturn { parseStatus, terminalArgs, shellQuote, stampTime, cpuName, gpuName, modelName, parseLogo, uptimeParts, MAX_CARDS }")()
+const M = new Function(src + "\nreturn { parseStage, parseWindow, parseStatus, terminalArgs, shellQuote, stampTime, cpuName, gpuName, modelName, parseLogo, uptimeParts, MAX_CARDS }")()
 
 // Garbage in, safe object out
 for (const bad of ["", "nope", "[]", "null"]) {
@@ -50,6 +50,12 @@ assert.strictEqual(M.parseStatus(JSON.stringify({ name: "a", undo: null })).undo
 const lots = { name: "me", machines: [] }
 for (let i = 0; i < 100; i++) lots.machines.push({ name: "m" + i, relation: "sent", facts: {} })
 assert.strictEqual(M.parseStatus(JSON.stringify(lots)).cards.length, M.MAX_CARDS)
+
+// The bar icon's stage and the window the comet starts from
+assert.deepStrictEqual(["", "junk", "{}", '{"welcomed":true}', '{"welcomed":true,"done":true}', '{"done":"yes"}'].map(M.parseStage),
+  ["new", "new", "new", "ready", "done", "new"])
+assert.deepStrictEqual(M.parseWindow('{"at":[12,38],"size":[701,850]}'), { x: 12, y: 38, w: 701, h: 850 })
+for (const bad of ["{}", '{"at":["a",1],"size":[1,1]}', '{"at":[1,1],"size":[0,5]}', '{"at":[1e9,1],"size":[5,5]}']) assert.strictEqual(M.parseWindow(bad), null)
 
 // Only fixed sub-commands ever reach the terminal
 assert.deepStrictEqual(["send", "receive", "undo"].map(a => M.terminalArgs(a)), ["send", "receive", "undo"])

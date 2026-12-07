@@ -16,11 +16,12 @@ CONFIG_DIR = Path(os.environ.get("OMAMOVE_CONFIG") or HOME / ".config/omamove")
 DATA_DIR = Path(os.environ.get("OMAMOVE_DATA") or HOME / ".local/share/omamove")
 BACKUP_DIR = DATA_DIR / "backups"
 MACHINES_DIR = DATA_DIR / "machines"
+STATE_FILE = DATA_DIR / "state.json"
 OPTIONS_FILE = CONFIG_DIR / "options.toml"
 PLUGINS_DIR = HOME / ".config/omarchy/plugins"
 SHELL_JSON = HOME / ".config/omarchy/shell.json"
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 PLUGIN_ID = "io.github.elwoodradley.omamove"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ASSET_BYTES = 16 * 1024 * 1024       # theme images and the like

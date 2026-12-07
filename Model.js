@@ -50,6 +50,22 @@ function color(value) {
   return COLOR_RE.test(String(value || "")) ? String(value) : ""
 }
 
+// state.json -> "new" | "ready" | "done". A missing or broken file is a new computer.
+function parseStage(text) {
+  var s = parseJson(text)
+  if (!s) return "new"
+  return s.done === true ? "done" : s.welcomed === true ? "ready" : "new"
+}
+
+// `hyprctl activewindow -j` -> {x, y, w, h} in screen points, or null.
+function parseWindow(text) {
+  var w = parseJson(text)
+  if (!w || !Array.isArray(w.at) || !Array.isArray(w.size)) return null
+  var v = [w.at[0], w.at[1], w.size[0], w.size[1]]
+  for (var i = 0; i < 4; i++) if (typeof v[i] !== "number" || !isFinite(v[i]) || Math.abs(v[i]) > 100000) return null
+  return v[2] > 0 && v[3] > 0 ? { x: v[0], y: v[1], w: v[2], h: v[3] } : null
+}
+
 function emptyStatus() {
   return { ok: false, name: "", moves: { apps: 0, plugins: 0, config: 0, themes: 0, extensions: 0, theme: "", font: "", bar: false }, notes: [], cards: [], undo: null }
 }

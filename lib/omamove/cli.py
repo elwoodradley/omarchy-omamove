@@ -121,6 +121,30 @@ def known_machines():
     return out
 
 
+# --------------------------------------------------------------------- stage
+
+def read_state():
+    try:
+        s = json.loads(util.STATE_FILE.read_text())
+    except (OSError, ValueError):
+        s = {}
+    return {"welcomed": s.get("welcomed") is True, "done": s.get("done") is True} if isinstance(s, dict) else {"welcomed": False, "done": False}
+
+
+def set_state(**changes):
+    """What the bar icon should do: greet a new computer once, and step aside when the move is finished."""
+    state = {**read_state(), **changes}
+    util.write_json(util.STATE_FILE, state)
+    return state
+
+
+def cmd_stage(a):
+    changes = {"welcomed": {"welcomed": True}, "show": {"done": False}, "hide": {"done": True}}.get(a.set, {})
+    s = set_state(**changes)
+    say("done" if s["done"] else "ready" if s["welcomed"] else "new")
+    return 0
+
+
 # ---------------------------------------------------------------------- send
 
 def cmd_send(a):
@@ -170,8 +194,10 @@ def cmd_send(a):
         bundle = pair.pack(manifest, files, Path(tmp) / "setup.tar.gz")
         got = pair.send(host, fp, secret, bundle, me, facts.collect(local), progress.transfer("Sending  "))
     remember(got["name"], "sent", got["facts"])
+    set_state(welcomed=True, done=True)
     say(f"\n{paint('✓', 'green')} Sent to {got['name']}.")
     say("  Finish there: it shows what will change and asks once before it starts.")
+    say(paint("  omamove has left the bar. `omamove stage show` brings its icon back.", "dim"))
     return 0
 
 
@@ -280,10 +306,12 @@ def cmd_receive(a):
         if r.failed:
             warn(f"{len(r.failed)} step(s) did not finish (marked ✗ above). Receive the setup again to retry just those.")
             return 1
+        set_state(welcomed=True, done=True)
         say(f"\n{paint('✓', 'green')} Done. {me} now matches {setup['from']}.")
         say(f"  Not moved, by design: {STAYS}.")
         say("  Log out and back in for everything to take effect.")
         say("  To put this computer's old config files back: omamove undo")
+        say(paint("  omamove has left the bar. `omamove stage show` brings its icon back.", "dim"))
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -339,6 +367,10 @@ def main(argv=None):
     s = sub.add_parser("undo", help="put back the config files the last received setup changed")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_undo)
+
+    s = sub.add_parser("stage", help="show or set whether the bar icon is visible: omamove stage show | hide")
+    s.add_argument("set", nargs="?", choices=["welcomed", "show", "hide"])
+    s.set_defaults(fn=cmd_stage)
 
     s = sub.add_parser("status", help="what would move, as JSON (used by the panel)")
     s.add_argument("--json", action="store_true")

@@ -22,7 +22,11 @@ On both computers:
 omarchy plugin add https://github.com/elwoodradley/omarchy-omamove.git --enable
 ```
 
-That adds a paper-plane icon to the bar. Requirements, all shipped with
+That adds a paper-plane icon to the bar; the first time, it flies in from the
+terminal so you can see where it landed. Once a move has finished the icon
+steps aside, since you will not need it again for a while:
+`omamove stage show` brings it back, and `omarchy-shell omamove open` opens
+the panel without it. Requirements, all shipped with
 Omarchy: `python3` (standard library only), `openssl`, `gum`, `pacman`, and
 `yay` for AUR apps.
 
