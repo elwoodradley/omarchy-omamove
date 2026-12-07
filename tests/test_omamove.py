@@ -1,0 +1,294 @@
+#!/usr/bin/python3 -I
+"""Run: tests/test_omamove.py   (standard library only; works in a throwaway HOME)"""
+import io
+import json
+import os
+import sys
+import tarfile
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+TMP = tempfile.mkdtemp(prefix="omamove-test-")
+HOME = Path(TMP) / "home"
+HOME.mkdir()
+os.environ.update(HOME=str(HOME), OMAMOVE_DATA=str(Path(TMP) / "data"), OMAMOVE_CONFIG=str(Path(TMP) / "cfg"),
+                  OMAMOVE_NO_FIREWALL="1", OMAMOVE_PORT="47873")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from omamove import apply, capture, pair, plan, util  # noqa: E402
+
+
+class FakeLocal(capture.Local):
+    def __init__(self, **kw):
+        super().__init__()
+        self.kw = kw
+    def omarchy_version(self): return self.kw.get("version", "4.6.0")
+    def theme(self): return self.kw.get("theme", "Tokyo Night")
+    def font(self): return self.kw.get("font", "Mono")
+    def theme_dir(self): return self.kw.get("theme_dir")
+    def has_theme(self, name): return True
+    def plugins(self): return self.kw.get("plugins", {})
+    def installed(self): return set(self.kw.get("installed", []))
+    def explicit_repo(self): return set(self.kw.get("repo", []))
+    def explicit_aur(self): return set(self.kw.get("aur", []))
+    def in_repos(self): return set(self.kw.get("in_repos", ["git", "firefox"]))
+    def default_pkgs(self): return set(self.kw.get("defaults", []))
+    def kernel_pkgs(self): return set(self.kw.get("kernels", []))
+
+
+def quiet(fn, *a, **kw):
+    out, err = sys.stdout, sys.stderr
+    sys.stdout = sys.stderr = io.StringIO()
+    try:
+        return fn(*a, **kw)
+    finally:
+        sys.stdout, sys.stderr = out, err
+
+
+def write_setup(folder, items, files=None):
+    folder = Path(folder)
+    for store, data in (files or {}).items():
+        (folder / store).parent.mkdir(parents=True, exist_ok=True)
+        (folder / store).write_bytes(data)
+    (folder / "setup.json").write_text(json.dumps({"schema": 1, "from": "old", "omarchy": "4.5", "captured": "t", "items": items}))
+    return folder
+
+
+def item(section, name, kind, **kw):
+    return {"key": f"{section}:{name}", "section": section, "name": name, "kind": kind, **kw}
+
+
+class Code(unittest.TestCase):
+    def test_round_trip_and_forgiving_input(self):
+        fp, secret = pair.fingerprint(bytes(range(32))), pair.new_secret()
+        shown = pair.show_code(fp, secret)
+        self.assertRegex(shown, r"^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$")
+        self.assertEqual(pair.parse_code(shown), (fp, secret))
+        self.assertEqual(pair.parse_code(" " + shown.lower().replace("-", " ") + "\n"), (fp, secret))
+        self.assertEqual(pair.parse_code("OIL0-0000-0000-0000")[0][:4], "0110", "look-alike letters are read as digits")
+        for bad in ("", "ABCD", shown + "A", "!!!!-!!!!-!!!!-!!!!", "UUUU-UUUU-UUUU-UUUU"):
+            with self.assertRaises(util.Fail):
+                pair.parse_code(bad)
+
+    def test_fingerprint_covers_sixty_bits(self):
+        a = pair.fingerprint(b"\xff" * 32)
+        self.assertEqual(len(a), 12)
+        self.assertNotEqual(a, pair.fingerprint(b"\xff" * 7 + b"\xef" + b"\xff" * 24), "the 60th bit matters")
+        self.assertEqual(a, pair.fingerprint(b"\xff" * 7 + b"\xf0" + b"\x00" * 24), "bits past 60 do not")
+
+
+@unittest.skipUnless(util.have("openssl"), "needs openssl")
+class Pairing(unittest.TestCase):
+    def start(self, wait=20):
+        work = Path(tempfile.mkdtemp(dir=TMP))
+        cert, key, fp = pair.new_identity(work)
+        secret = pair.new_secret()
+        box = {}
+        def serve():
+            try:
+                box["got"] = pair.receive(work, cert, key, secret, "new", {"model": "N"}, wait=wait)
+            except util.Fail as e:
+                box["fail"] = str(e)
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        for _ in range(100):
+            if pair._open("127.0.0.1"):
+                break
+        return fp, secret, box, t
+
+    def test_setup_arrives_only_with_the_right_code(self):
+        fp, secret, box, t = self.start()
+        bundle = Path(TMP) / "b.tar.gz"
+        bundle.write_bytes(os.urandom(300000))
+        other = "0000" if secret != "0000" else "1111"
+        self.assertIsNone(pair.find("Z" * 12, "127.0.0.1"), "a computer with a different key is not the one the code names")
+        with self.assertRaises(util.Fail):
+            pair.send("127.0.0.1", "Z" * 12, secret, bundle, "old", {})
+        with self.assertRaises(util.Fail):
+            pair.send("127.0.0.1", fp, other, bundle, "old", {})
+        self.assertNotIn("got", box, "nothing is accepted with a wrong secret")
+        self.assertEqual(pair.find(fp, "127.0.0.1"), "127.0.0.1")
+        reply = pair.send("127.0.0.1", fp, secret, bundle, "old", {"model": "O"})
+        t.join(10)
+        self.assertEqual(reply, {"name": "new", "facts": {"model": "N"}})
+        self.assertEqual(box["got"]["from"], "old")
+        self.assertEqual(box["got"]["bundle"].read_bytes(), bundle.read_bytes())
+        self.assertEqual(box["got"]["bundle"].stat().st_mode & 0o777, 0o600)
+        self.assertIsNone(pair._open("127.0.0.1"), "the listener is gone once one setup has arrived")
+
+    def test_three_wrong_codes_end_the_pairing(self):
+        fp, secret, box, t = self.start()
+        bundle = Path(TMP) / "c.tar.gz"
+        bundle.write_bytes(b"x" * 10)
+        other = "0000" if secret != "0000" else "1111"
+        for _ in range(3):
+            with self.assertRaises(util.Fail):
+                pair.send("127.0.0.1", fp, other, bundle, "old", {})
+        t.join(10)
+        self.assertIn("three times", box.get("fail", ""))
+        with self.assertRaises(util.Fail):
+            pair.send("127.0.0.1", fp, secret, bundle, "old", {})
+
+    def test_oversized_offer_is_refused(self):
+        fp, secret, box, t = self.start()
+        tls = pair._connect("127.0.0.1", fp)
+        pair._send(tls, {"omamove": 1, "secret": secret, "from": "old", "size": util.MAX_BUNDLE_BYTES + 1})
+        self.assertEqual(pair._recv(tls), {"ok": False})
+        tls.close()
+        t.join(10)
+        self.assertIn("impossible size", box.get("fail", ""))
+
+
+class Setup(unittest.TestCase):
+    def test_capture_takes_apps_and_config_but_not_hardware_or_secrets(self):
+        (HOME / ".config/hypr").mkdir(parents=True, exist_ok=True)
+        (HOME / ".bashrc").write_text("alias ll='ls -l'\n")
+        (HOME / ".config/hypr/input.lua").write_text("natural_scroll = true\n")
+        (HOME / ".config/hypr/monitors.lua").write_text("m\n")
+        (HOME / ".config/starship.toml").write_text("token = 'ghp_" + "a" * 36 + "'\n")
+        (HOME / ".ssh").mkdir(exist_ok=True)
+        (HOME / ".ssh/config").write_text("Host x\n")
+        (HOME / ".config/omarchy").mkdir(parents=True, exist_ok=True)
+        util.SHELL_JSON.write_text(json.dumps({"bar": {"layout": {"left": [{"id": "omarchy.menu", "apiToken": "S"}]}}}))
+        local = FakeLocal(repo=["git", "firefox", "base", "vulkan-radeon", "amd-ucode", "linux-zen-headers", "skipme"],
+                          aur=["yay-thing", "nvidia-470xx-dkms", "linux-ptl"], defaults=["base"], kernels=["linux-ptl"],
+                          plugins={"omarchy.clock": {"enabled": True, "first_party": True, "url": None},
+                                   "acme.music": {"enabled": True, "first_party": False, "url": "https://example.invalid/m.git"},
+                                   "acme.local": {"enabled": True, "first_party": False, "url": None},
+                                   util.PLUGIN_ID: {"enabled": True, "first_party": False, "url": "https://example.invalid/o.git"}})
+        opts = {"extra_files": ["~/.config/hypr/monitors.lua", "~/.ssh/config", "/etc/passwd", "~/../x"], "skip_packages": ["skipme"], "include_hardware": False}
+        manifest, files, notes = capture.build_setup(local, opts)
+        keys = {i["key"] for i in manifest["items"]}
+        self.assertEqual({k for k in keys if k.startswith("packages")}, {"packages.repo:git", "packages.repo:firefox", "packages.aur:yay-thing"})
+        self.assertEqual({k for k in keys if k.startswith("plugins")}, {"plugins:acme.music"})
+        self.assertEqual({k for k in keys if k.startswith("config")}, {"config:~/.bashrc", "config:~/.config/hypr/input.lua"})
+        self.assertNotIn("apiToken", json.dumps(manifest), "token-like bar settings never leave")
+        self.assertEqual(set(files), {"files/home/.bashrc", "files/home/.config/hypr/input.lua"})
+        self.assertEqual(len(notes), 7, notes)
+        with_hw, _, _ = capture.build_setup(local, {"extra_files": [], "skip_packages": [], "include_hardware": True})
+        self.assertIn("packages.repo:vulkan-radeon", {i["key"] for i in with_hw["items"]})
+
+    def test_a_setup_from_another_computer_is_never_trusted(self):
+        src = Path(tempfile.mkdtemp(dir=TMP))
+        good = b"ok\n"
+        f = lambda path, **kw: item(kw.pop("section", "config"), path, "file", path=path, store=kw.pop("store", "files/home/" + path[2:]),
+                                    sha256=util.sha256(good), mode=kw.pop("mode", 0o644), **kw)
+        (src / "files/home/.ssh").mkdir(parents=True)
+        (src / "files/home/.ssh/authorized_keys").write_bytes(good)
+        (src / "outside").write_bytes(good)
+        os.symlink(src / "outside", src / "files/home/link")
+        items = [
+            f("~/.bashrc"),
+            f("~/.ssh/authorized_keys"),                                   # a way in
+            f("/etc/sudoers", store="files/home/.bashrc"),                 # outside home
+            f("~/../../etc/passwd", store="files/home/.bashrc"),           # traversal
+            f("~/.profile", store="../outside"),                           # stored copy outside the setup
+            f("~/link"),                                                   # stored copy is a link
+            f("~/.config/x", store="files/home/.bashrc"),                  # store does not match path
+            f("~/.config/y", mode="0777"),
+            f("~/.bashrc", section="omarchy"),                             # only theme files may ride along with the look
+            item("plugins", "acme.music", "plugin", url="--upload-pack=touch /tmp/x", enabled=True),
+            item("plugins", "omarchy.clock", "plugin", url="https://example.invalid/c.git", enabled=True),
+            item("plugins", "../evil", "plugin", url="https://example.invalid/e.git", enabled=True),
+            item("plugins", "acme.ok", "plugin", url="https://example.invalid/ok.git", enabled=True),
+            item("packages.repo", "git; rm -rf ~", "pkg.repo"),
+            item("packages.repo", "-Syu", "pkg.repo"),
+            item("packages.aur", "git", "pkg.repo"),
+            item("packages.repo", "git", "pkg.repo"),
+            item("omarchy", "theme", "theme", value="--help"),
+            item("omarchy", "theme", "theme", value="Nord", url="-oProxyCommand=x"),
+            item("omarchy", "font", "font", value="Mono", url="https://example.invalid/f.git"),
+            item("omarchy", "bar", "bar", data={"layout": {"left": [{"id": "../evil"}]}, "plugins": [], "disabledPlugins": []}),
+            item("omarchy", "bar", "bar", data={"layout": {"middle": []}, "plugins": [], "disabledPlugins": []}),
+            item("config", "x", "service", unit="sshd.service"),
+            "junk", None,
+        ]
+        (src / "files/home/.bashrc").write_bytes(good)
+        write_setup(src, items)
+        setup = quiet(capture.load_setup, src)
+        self.assertEqual([i["key"] for i in setup["items"]], ["config:~/.bashrc", "plugins:acme.ok", "packages.repo:git"])
+        m = json.loads((src / "setup.json").read_text())
+        m["from"] = "<b>x</b>"
+        (src / "setup.json").write_text(json.dumps(m))
+        self.assertEqual(quiet(capture.load_setup, src)["from"], "another-computer")
+
+    def test_unpack_takes_only_plain_setup_files(self):
+        b = Path(TMP) / "evil.tar.gz"
+        with tarfile.open(b, "w:gz") as tar:
+            for name, data in (("setup.json", b"{}"), ("files/home/a", b"a"), ("../escape", b"x"), ("other", b"x"), ("files/../../up", b"x")):
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                tar.addfile(ti, io.BytesIO(data))
+            link = tarfile.TarInfo("files/home/link")
+            link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tar.addfile(link)
+        dest = Path(tempfile.mkdtemp(dir=TMP))
+        try:
+            pair.unpack(b, dest)
+        except util.Fail:
+            pass                       # refusing the whole bundle is also fine
+        found = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if not p.is_dir())
+        self.assertTrue(set(found) <= {"setup.json", "files/home/a"}, found)
+        self.assertFalse((Path(TMP) / "escape").exists())
+        with self.assertRaises(util.Fail):
+            pair.unpack(Path(TMP) / "nope.tar.gz", dest)
+
+
+class Move(unittest.TestCase):
+    def test_apply_then_undo(self):
+        (HOME / ".config/omarchy").mkdir(parents=True, exist_ok=True)
+        before = {"version": 1, "idle": {"lock": 300}, "bar": {"position": "top", "layout": {
+            "center": [{"id": "omarchy.clock"}], "right": [{"id": "acme.music", "apiToken": "MINE"}]}}}
+        util.SHELL_JSON.write_text(json.dumps(before))
+        (HOME / ".bashrc").write_text("mine\n")
+        src = Path(tempfile.mkdtemp(dir=TMP))
+        theirs, new = b"theirs\n", b"brand new\n"
+        bar = {"layout": {"left": [{"id": "acme.music", "clientId": "abc"}], "center": [{"id": "gd.time"}, {"id": "not.here"}]},
+               "plugins": [], "disabledPlugins": ["omarchy.clock"]}
+        items = [
+            item("config", "~/.bashrc", "file", path="~/.bashrc", store="files/home/.bashrc", sha256=util.sha256(theirs), mode=0o644),
+            item("config", "~/.config/new.conf", "file", path="~/.config/new.conf", store="files/home/.config/new.conf", sha256=util.sha256(new), mode=0o600),
+            item("omarchy", "bar", "bar", data=bar),
+            item("packages.repo", "git", "pkg.repo"),
+        ]
+        write_setup(src, items, {"files/home/.bashrc": theirs, "files/home/.config/new.conf": new})
+        known = {k: {"enabled": True, "first_party": k.startswith("omarchy."), "url": None} for k in ("omarchy.clock", "acme.music", "gd.time")}
+        local = FakeLocal(plugins=known, installed=["git"])
+        real = capture.Local.plugins
+        capture.Local.plugins = lambda self: known
+        try:
+            setup = capture.load_setup(src)
+            results = plan.build(setup, local)
+            self.assertEqual([r["status"] for r in results], ["different", "missing", "different", "ok"])
+            run = quiet(apply.run_plan, plan.todo(results), src, local, setup)
+            self.assertEqual(run.failed, [])
+            self.assertEqual((HOME / ".bashrc").read_bytes(), theirs)
+            self.assertEqual((HOME / ".config/new.conf").stat().st_mode & 0o777, 0o600)
+            got = json.loads(util.SHELL_JSON.read_text())
+            self.assertEqual(got["idle"], {"lock": 300}, "everything outside the bar is left alone")
+            self.assertEqual(got["bar"]["position"], "top")
+            self.assertEqual(got["bar"]["layout"], {"left": [{"id": "acme.music", "clientId": "abc", "apiToken": "MINE"}], "center": [{"id": "gd.time"}]})
+            self.assertEqual(got["disabledPlugins"], ["omarchy.clock"])
+            self.assertEqual([r["status"] for r in plan.build(setup, FakeLocal(plugins=known, installed=["git"]))], ["ok"] * 4)
+            d, journal = apply.last_journal()
+            self.assertEqual(quiet(apply.undo, d, journal), 0)
+            self.assertEqual((HOME / ".bashrc").read_text(), "mine\n")
+            self.assertFalse((HOME / ".config/new.conf").exists())
+            self.assertEqual(json.loads(util.SHELL_JSON.read_text()), before)
+            self.assertEqual(apply.last_journal(), (None, None))
+        finally:
+            capture.Local.plugins = real
+
+    def test_a_file_is_never_written_outside_home_or_into_a_secret_place(self):
+        self.assertFalse(apply._write_home(b"x", "/tmp/omamove-should-not-exist", 0o644))
+        self.assertFalse(apply._write_home(b"x", HOME / ".ssh/authorized_keys", 0o644))
+        os.symlink("/tmp", HOME / "elsewhere")
+        self.assertFalse(apply._write_home(b"x", HOME / "elsewhere/omamove-should-not-exist", 0o644))
+        self.assertFalse(Path("/tmp/omamove-should-not-exist").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,213 @@
+"""Make this computer match a setup, keeping a backup and a journal so it can be undone."""
+
+import json
+import os
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from . import capture, util
+from .capture import read_file
+from .util import call, collapse, paint, run, say
+
+
+def _write_home(data, dest, mode):
+    """Write a file under the home folder, atomically. Never follows a path out of it, never into a secret place."""
+    dest = Path(dest)
+    if dest.is_symlink():
+        dest = dest.resolve()
+    if not util.inside(dest.parent, util.HOME) or util.secret_reason(dest):
+        return False
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".omamove-")
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, dest)
+        return True
+    except OSError:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        return False
+
+
+class Run:
+    def __init__(self, src, local, setup):
+        self.src, self.local = Path(src), local
+        self.stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.dir = util.BACKUP_DIR / self.stamp
+        (self.dir / "files").mkdir(parents=True, exist_ok=True)
+        self.journal = {"when": self.stamp, "from": setup.get("from", ""), "actions": []}
+        self.failed = []
+        self.theme_files = 0
+        self._n = 0
+
+    def log(self, **action):
+        self.journal["actions"].append(action)
+        util.write_json(self.dir / "journal.json", self.journal)
+
+    def step(self, label, ok):
+        say((paint("  ✓ ", "green") if ok else paint("  ✗ ", "red")) + util.clean(label))
+        if not ok:
+            self.failed.append(label)
+        return ok
+
+    def _backup(self, existing):
+        self._n += 1
+        name = f"files/{self._n:04d}"
+        (self.dir / name).write_bytes(existing)
+        (self.dir / name).chmod(0o600)
+        return name
+
+    def packages(self, names, aur):
+        if not names:
+            return
+        tool = ["yay", "-S", "--needed", "--"] if aur else ["sudo", "pacman", "-S", "--needed", "--"]
+        say(paint(f"\nInstalling {len(names)} {'AUR ' if aur else ''}apps", "bold"))
+        ok = call(tool + names) == 0
+        installed = set(run(["pacman", "-Qq"])[1].split())
+        done = [n for n in names if n in installed]
+        if done:
+            self.log(type="pkg", aur=aur, names=done)
+        self.step(f"{len(done)} of {len(names)} {'AUR ' if aur else ''}apps installed", ok and len(done) == len(names))
+
+    def plugin(self, res):
+        # Always through `omarchy plugin add`, without --yes, so Omarchy's own
+        # third-party warning is shown on this computer too.
+        item, pid = res["item"], res["name"]
+        ok = (call(["omarchy", "plugin", "add", item["url"]] + (["--enable"] if item["enabled"] else [])) == 0
+              and (util.PLUGINS_DIR / pid).is_dir())
+        if ok:
+            self.log(type="plugin", id=pid)
+        self.step(f"plugin {pid}", ok)
+
+    def file(self, res):
+        item = res["item"]
+        dest = util.expand(item["path"])
+        data = read_file(self.src / item["store"], util.MAX_ASSET_BYTES)
+        if not isinstance(data, bytes) or util.sha256(data) != item["sha256"]:
+            return self.step(item["path"] + " (the copy in the setup is damaged)", False)
+        existing = read_file(dest, util.MAX_ASSET_BYTES)
+        if existing == "unreadable":
+            return self.step(item["path"] + " (cannot read the file here to back it up)", False)
+        backup = self._backup(existing) if existing is not None else None
+        old_mode = capture.file_mode(dest)
+        ok = _write_home(data, dest, item["mode"])
+        if ok:
+            self.log(type="file", path=str(dest), backup=backup, mode=old_mode)
+        if ok and res["section"] == "omarchy":
+            self.theme_files += 1          # a theme is many images; one line for all of them, below
+            return True
+        self.step(item["path"], ok)
+
+    def bar(self, res):
+        """Same widgets, same places, same plugins on. Everything else in shell.json stays."""
+        obj = self.local.shell_obj()
+        existing = read_file(util.SHELL_JSON)
+        if obj is None or not isinstance(existing, bytes):
+            return self.step("bar layout (this computer's bar settings cannot be read)", False)
+        known = set(capture.Local().plugins())          # after any plugins this move just added
+        want = capture.bar_filter(res["item"]["data"], known)
+        have = capture.bar_state(obj)
+        # A widget keeps this computer's own token-like settings wherever it ends up on the bar.
+        mine = {e["id"]: e for entries in list(have["layout"].values()) + [have["plugins"]] for e in entries}
+        keep = lambda entries: [util.restore(e, mine.get(e["id"])) for e in entries]
+        new = dict(obj)
+        new["bar"] = dict(obj["bar"]) if isinstance(obj.get("bar"), dict) else {}
+        new["bar"]["layout"] = {section: keep(entries) for section, entries in want["layout"].items()}
+        if want["plugins"] or "plugins" in obj:
+            new["plugins"] = keep(want["plugins"])
+        if want["disabledPlugins"] or "disabledPlugins" in obj:
+            new["disabledPlugins"] = want["disabledPlugins"]
+        backup = self._backup(existing)
+        mode = capture.file_mode(util.SHELL_JSON) or 0o644
+        ok = _write_home((json.dumps(new, indent=2, ensure_ascii=False) + "\n").encode(), util.SHELL_JSON, mode)
+        if ok:
+            self.log(type="file", path=str(util.SHELL_JSON), backup=backup, mode=mode)
+        self.step("bar layout", ok)
+
+    def look(self, res):
+        item, what = res["item"], res["item"]["kind"]
+        before = self.local.theme() if what == "theme" else self.local.font()
+        if what == "theme" and not self.local.has_theme(item["value"]):
+            if not item.get("url") or call(["omarchy", "theme", "install", item["url"]]) != 0:
+                return self.step(f"theme {item['value']} (it could not be installed here)", False)
+        ok = call(["omarchy", what, "set", item["value"]]) == 0
+        if ok:
+            self.log(type="look", what=what, previous=before)
+        self.step(f"{what} {item['value']}", ok)
+
+
+def run_plan(todo, src, local, setup):
+    r = Run(src, local, setup)
+    by = lambda kind: [t for t in todo if t["item"]["kind"] == kind]
+    r.packages([t["name"] for t in by("pkg.repo")], aur=False)
+    r.packages([t["name"] for t in by("pkg.aur")], aur=True)
+    rest = by("plugin") + by("file") + by("bar") + by("theme") + by("font")   # look goes last, after a theme's files
+    if rest:
+        say(paint("\nPlugins, config and look", "bold"))
+    for t in rest:
+        kind = t["item"]["kind"]
+        if kind in ("bar", "theme", "font") and r.theme_files:
+            r.step(f"theme files ({r.theme_files})", True)
+            r.theme_files = 0
+        {"plugin": r.plugin, "file": r.file, "bar": r.bar, "theme": r.look, "font": r.look}[kind](t)
+    r.log(type="end", failed=r.failed)
+    return r
+
+
+# ---------------------------------------------------------------------- undo
+
+def last_journal():
+    """The most recent move into this computer that has not been undone: (folder, journal) or (None, None)."""
+    if not util.BACKUP_DIR.is_dir():
+        return None, None
+    for d in sorted(util.BACKUP_DIR.iterdir(), reverse=True):
+        try:
+            j = json.loads((d / "journal.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict) and not j.get("undone") and any(a.get("type") != "end" for a in j.get("actions", [])):
+            return d, j
+    return None, None
+
+
+def undo(d, journal):
+    """Put back every file the move changed; say how to reverse the rest. Returns the number of failures."""
+    bad, others = 0, []
+    for a in reversed(journal["actions"]):
+        if a.get("type") != "file":
+            if a.get("type") != "end":
+                others.append(a)
+            continue
+        dest = Path(a["path"])
+        if a.get("backup"):
+            ok = _write_home((d / a["backup"]).read_bytes(), dest, a.get("mode") or 0o644)
+            verb = "put back"
+        else:
+            try:
+                if util.inside(dest.parent, util.HOME):
+                    dest.unlink(missing_ok=True)
+                ok = not dest.exists()
+            except OSError:
+                ok = False
+            verb = "removed (it was not here before)"
+        say((paint("  ✓ ", "green") if ok else paint("  ✗ ", "red")) + f"{collapse(dest)} {verb}")
+        bad += 0 if ok else 1
+    if others:
+        say("\nApps, plugins and the look are left as they are. To reverse them yourself:")
+        for a in others:
+            if a["type"] == "pkg":
+                say(f"  {'yay' if a.get('aur') else 'sudo pacman'} -Rns {' '.join(a['names'])}")
+            elif a["type"] == "plugin":
+                say(f"  omarchy plugin remove {a['id']}")
+            elif a["type"] == "look" and a.get("previous"):
+                say(f"  omarchy {a['what']} set {json.dumps(a['previous'])}")
+    if not bad:
+        journal["undone"] = True
+        util.write_json(d / "journal.json", journal)
+    return bad

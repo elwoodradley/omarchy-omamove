@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.elwoodradley.omamove",
+  "name": "omamove",
+  "version": "0.1.0",
+  "author": "elwoodradley",
+  "description": "Move your Omarchy setup (apps, plugins, theme, bar, config) to a new computer with a pairing code.",
+  "license": "MIT",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "omamove",
+    "description": "Click to send this computer's setup to a new one, or to receive a setup here. Does nothing in the background.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

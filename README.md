@@ -1,0 +1,130 @@
+# omamove
+
+Move your Omarchy setup to a new computer in minutes: your apps, plugins,
+theme, bar, keybindings, touchpad settings and config. No accounts, no cloud,
+no USB stick. The new computer shows a code, you type it on the old one, and
+the setup goes straight across your own network.
+
+```
+new computer    click omamove → Receive a setup      shows  K7QF-2MXP-9D4T-TWZ8
+old computer    click omamove → Send this setup      type the code
+new computer    review what will change → Apply
+```
+
+> **Pre-release.** Tested on a handful of machines so far, and not yet in the
+> Omarchy plugin marketplace.
+
+## Install
+
+On both computers:
+
+```bash
+omarchy plugin add https://github.com/elwoodradley/omarchy-omamove.git --enable
+```
+
+That adds a paper-plane icon to the bar. Requirements, all shipped with
+Omarchy: `python3` (standard library only), `openssl`, `gum`, `pacman`, and
+`yay` for AUR apps.
+
+## Use
+
+1. **On the new computer**, click the icon and choose **Receive a setup**. It
+   asks for your password (to let the other computer connect, and later to
+   install apps) and shows a 16-character code.
+2. **On the computer you already use**, click the icon, choose **Send this
+   setup**, and type the code. It finds the new computer by itself.
+3. **Back on the new computer**, read the short summary and choose Apply.
+   Apps install, plugins are added (Omarchy shows its own warning for each
+   third-party plugin), and your look and config are put in place.
+
+The same from a terminal: `omamove receive` and `omamove send`.
+
+### What moves
+
+- **Apps:** the packages you installed yourself, from the repos and the AUR.
+- **Plugins:** third-party plugins, by their git address.
+- **Look:** theme and font. A theme that only exists on your computer is
+  copied; one installed from git is installed from the same place.
+- **Bar:** the same widgets in the same places, and the same plugins on.
+- **Config:** `.bashrc`, starship, terminal configs, Hyprland keybindings,
+  look-and-feel and input (touchpad, gestures, keyboard), btop, lazygit and
+  fastfetch.
+
+### What stays
+
+- **Passwords, SSH keys, tokens, logins, keyrings and browser profiles.** They
+  are refused by path, by file name and by content, even if you ask for them.
+- **Your documents and other files.** This moves a setup, not your data.
+- **Anything tied to the hardware:** drivers, kernels, firmware, microcode,
+  the bootloader, monitor layout, and everything Omarchy installs itself.
+
+### Undo
+
+Every file the new computer already had is backed up before it is replaced.
+
+```bash
+omamove undo
+```
+
+puts them back, and prints the commands to remove the apps and plugins that
+were added if you want those gone too.
+
+### Other ways to carry it
+
+| Situation | Do this |
+|---|---|
+| The two computers are on different networks (Tailscale, for example) | `omamove send --host <address of the new computer>` |
+| No network at all | `omamove send --file setup.tar.gz`, carry the file over, then `omamove receive --file setup.tar.gz` |
+
+### Options
+
+Nothing needs configuring. If you want to change what is sent, create
+`~/.config/omamove/options.toml` on the sending computer:
+
+```toml
+extra_files = ["~/.config/hypr/autostart.lua"]   # more files or folders under your home
+skip_packages = ["steam"]                        # apps to leave behind
+include_hardware = false                         # true also sends drivers and kernels
+```
+
+## How pairing keeps it private
+
+See [SECURITY.md](SECURITY.md) for the full account. In short:
+
+- The connection is ordinary TLS 1.3. There is no home-made cryptography.
+- The first 12 characters of the code identify the new computer's one-time
+  key, so nothing else on the network can pose as it. The last 4 are a secret
+  the sender must know, so nothing else can push a setup to it. Three wrong
+  tries end the pairing.
+- The new computer listens only while it is showing the code, takes one
+  setup, and stops. The firewall is opened for that one port and closed again.
+- Nothing is sent anywhere except to the other computer.
+- A received setup is checked entry by entry before it is shown, and nothing
+  changes until you choose Apply on the computer that is being changed.
+
+## Known limits
+
+- Config files are replaced whole. If the two computers run different Omarchy
+  versions the summary says so; `omamove undo` is the way back.
+- Finding the new computer by itself works on one local network of up to about
+  4,000 addresses. Otherwise use `--host`.
+- IPv4 only.
+
+## Tests
+
+```bash
+tests/test_omamove.py     # pairing over TLS, hostile setups, capture, apply and undo
+node tests/model.test.js  # the panel's parsing
+```
+
+## Update or remove
+
+```bash
+omarchy plugin update io.github.elwoodradley.omamove --yes && omarchy restart shell
+omarchy plugin remove io.github.elwoodradley.omamove
+```
+
+Removing the plugin leaves `~/.local/share/omamove` (backups) and the
+`~/.local/bin/omamove` link; delete them if you no longer want them.
+
+MIT licensed. Not affiliated with Omarchy or 37signals.
