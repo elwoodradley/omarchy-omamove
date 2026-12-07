@@ -330,6 +330,51 @@ class Browsers(unittest.TestCase):
         self.assertEqual(capture._firefox_extensions("zen"), {})
 
 
+class SystemFiles(unittest.TestCase):
+    """Browser files outside the home folder are put back exactly by undo."""
+
+    def test_policy_and_extension_files_are_restored(self):
+        import shutil
+        etc = Path(tempfile.mkdtemp(dir=TMP))
+        policy, ext = etc / "firefox/policies/policies.json", etc / "ext"
+        policy.parent.mkdir(parents=True)
+        original = b'{"policies": {"DisableTelemetry": true,   "ExtensionSettings": {"keep@me": {"installation_mode": "blocked"}}}}'
+        policy.write_bytes(original)
+        saved = (apply.system_put, apply.system_remove, util.FIREFOX_BROWSERS["firefox"]["policy"], util.ext_dir)
+        apply.system_put = lambda src, path, mode: (Path(path).parent.mkdir(parents=True, exist_ok=True), shutil.copyfile(src, path)) and True
+        apply.system_remove = lambda path: Path(path).unlink() is None
+        util.FIREFOX_BROWSERS["firefox"]["policy"] = str(policy)
+        util.ext_dir = lambda browser: str(ext)
+        try:
+            run = apply.Run(etc, FakeLocal(), {"from": "t"})
+            fx = [{"id": "uBlock0@raymondhill.net"}]
+            self.assertTrue(quiet(run._firefox_policy, "firefox", fx))
+            doc = json.loads(policy.read_text())
+            self.assertEqual(sorted(doc["policies"]["ExtensionSettings"]), ["keep@me", "uBlock0@raymondhill.net"])
+            self.assertTrue(doc["policies"]["DisableTelemetry"])
+            self.assertTrue(quiet(run._firefox_policy, "firefox", fx))                    # a second time changes and records nothing
+            self.assertTrue(quiet(run._chromium_list, "chromium", [{"id": "a" * 32, "store": "chrome"}]))
+            self.assertEqual(sum(len(a["files"]) for a in run.journal["actions"]), 2)
+            self.assertEqual(quiet(apply.undo, run.dir, run.journal), 0)
+            self.assertEqual(policy.read_bytes(), original)                              # byte for byte
+            self.assertFalse((ext / ("a" * 32 + ".json")).exists())
+
+            run = apply.Run(etc, FakeLocal(), {"from": "t"})                             # edited by someone since: left alone
+            quiet(run._firefox_policy, "firefox", fx)
+            policy.write_text(policy.read_text() + "\n")
+            self.assertEqual(quiet(apply.undo, run.dir, run.journal), 0)
+            self.assertIn("uBlock0", policy.read_text())
+
+            policy.unlink()                                                              # no file before: undo removes ours
+            run = apply.Run(etc, FakeLocal(), {"from": "t"})
+            quiet(run._firefox_policy, "firefox", fx)
+            self.assertTrue(policy.exists())
+            quiet(apply.undo, run.dir, run.journal)
+            self.assertFalse(policy.exists())
+        finally:
+            apply.system_put, apply.system_remove, util.FIREFOX_BROWSERS["firefox"]["policy"], util.ext_dir = saved
+
+
 class Merge(unittest.TestCase):
     PAD = "".join(f"-- line {i}\n" for i in range(6))
     OLD = "-- header\n" + PAD + "speed = 1\n" + PAD + "bind('B')\n" + PAD + "-- end\n"

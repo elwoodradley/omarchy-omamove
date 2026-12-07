@@ -440,7 +440,7 @@ def cmd_undo(a):
     if not d:
         say("Nothing to undo: no setup has been received on this computer.")
         return 0
-    n = sum(1 for x in journal["actions"] if x.get("type") == "file")
+    n = sum(1 if x.get("type") == "file" else len(x.get("files", [])) if x.get("type") == "system" else 0 for x in journal["actions"])
     say(f"The setup received from {clean(journal.get('from') or 'another computer', 64)} changed {n} files here.")
     if not a.yes and not confirm("Put those files back the way they were?"):
         raise Fail("cancelled; nothing was changed")

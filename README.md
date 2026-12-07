@@ -105,8 +105,10 @@ Every file the new computer already had is backed up before it is replaced.
 omamove undo
 ```
 
-puts them back, and prints the commands to remove the apps, plugins and themes
-that were added if you want those gone too.
+puts them back, including the browser extension files it wrote outside your
+home folder, and prints the commands to remove the apps, plugins and themes
+that were added if you want those gone too. A browser file that someone has
+edited since the move is left alone and named instead.
 
 ## Other ways to carry it
 

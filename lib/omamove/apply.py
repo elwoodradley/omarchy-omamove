@@ -197,19 +197,30 @@ class Run:
             ok = self._chromium_list(browser, mine) if browser in util.CHROMIUM_BROWSERS else self._firefox_policy(browser, mine)
             self.step(f"{label} (they install when {browser} next starts)" if ok else label, ok)
 
+    def _system_write(self, browser, files):
+        """Write files outside the home folder (as root), recording what each held before so undo can put it back."""
+        done, ok = [], True
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, (path, data) in enumerate(files):
+                before = _read_system(path)
+                if before == data:
+                    continue                 # already exactly this: nothing to change, nothing to undo
+                src = Path(tmp) / str(n)
+                src.write_bytes(data)
+                entry = {"path": path, "sha": util.sha256(data), "backup": self._backup(before) if before is not None else None,
+                         "mode": (os.stat(path).st_mode & 0o777) if before is not None else None}
+                if not system_put(str(src), path, 0o644):
+                    ok = False
+                    break
+                done.append(entry)
+        if done:
+            self.log(type="system", browser=browser, files=done)
+        return ok
+
     def _chromium_list(self, browser, items):
         folder = util.ext_dir(browser)
-        with tempfile.TemporaryDirectory() as tmp:
-            files = []
-            for it in items:
-                f = Path(tmp) / f"{it['id']}.json"
-                f.write_text(json.dumps({"external_update_url": util.STORES[it["store"]]}) + "\n")
-                files.append(str(f))
-            ok = (call(["sudo", "install", "-d", "-m", "755", folder]) == 0
-                  and call(["sudo", "install", "-m", "644", "-t", folder, "--"] + files) == 0)
-        if ok:
-            self.log(type="extensions", browser=browser, paths=[f"{folder}/{it['id']}.json" for it in items])
-        return ok
+        return self._system_write(browser, [(f"{folder}/{it['id']}.json",
+                                             (json.dumps({"external_update_url": util.STORES[it["store"]]}) + "\n").encode()) for it in items])
 
     def _firefox_policy(self, browser, items):
         path = util.FIREFOX_BROWSERS[browser]["policy"]
@@ -222,15 +233,11 @@ class Run:
         if not isinstance(settings, dict):
             return False
         added = [it["id"] for it in items if it["id"] not in settings]
+        if not added:
+            return True
         for ext in added:
             settings[ext] = {"installation_mode": "normal_installed", "install_url": util.ADDON_URL.format(ext)}
-        with tempfile.TemporaryDirectory() as tmp:
-            f = Path(tmp) / "policies.json"
-            f.write_text(json.dumps(doc, indent=2) + "\n")
-            ok = call(["sudo", "install", "-D", "-m", "644", str(f), path]) == 0
-        if ok:
-            self.log(type="policy", browser=browser, path=path, ids=added)
-        return ok
+        return self._system_write(browser, [(path, (json.dumps(doc, indent=2) + "\n").encode())])
 
     def look(self, res):
         item, what = res["item"], res["item"]["kind"]
@@ -284,10 +291,51 @@ def last_journal():
     return None, None
 
 
+def _read_system(path):
+    try:
+        return Path(path).read_bytes() if Path(path).is_file() else None
+    except OSError:
+        return None
+
+
+def system_put(src, path, mode):
+    """Install one file outside the home folder. Only fixed system tools are run as root, never anything of ours."""
+    return call(["sudo", "/usr/bin/install", "-D", "-m", f"{mode:o}", "--", src, path]) == 0
+
+
+def system_remove(path):
+    return call(["sudo", "/usr/bin/rm", "-f", "--", path]) == 0
+
+
+def _undo_system(d, a):
+    """Put browser files outside the home folder back exactly as they were. Returns (failures, files left alone)."""
+    bad, left = 0, []
+    for f in reversed(a.get("files", [])):
+        path, now = f["path"], _read_system(f["path"])
+        if now is None and not f.get("backup"):
+            continue                         # it was not here before and is not here now
+        if now is None or util.sha256(now) != f.get("sha"):
+            left.append(path)                # changed since the move: someone else's edits are not ours to throw away
+            continue
+        if f.get("backup"):
+            ok, verb = system_put(str(d / f["backup"]), path, f.get("mode") or 0o644), "put back"
+        else:
+            ok, verb = system_remove(path), "removed (it was not here before)"
+        say((paint("  ✓ ", "green") if ok else paint("  ✗ ", "red")) + f"{path} {verb}")
+        bad += 0 if ok else 1
+    return bad, left
+
+
 def undo(d, journal):
     """Put back every file the move changed; say how to reverse the rest. Returns the number of failures."""
     bad, others = 0, []
     for a in reversed(journal["actions"]):
+        if a.get("type") == "system":
+            failed, left = _undo_system(d, a)
+            bad += failed
+            if left:
+                others.append({"type": "left", "browser": a.get("browser", ""), "paths": left})
+            continue
         if a.get("type") != "file":
             if a.get("type") != "end":
                 others.append(a)
@@ -319,6 +367,8 @@ def undo(d, journal):
                 say(f"  sudo rm {' '.join(a['paths'])}   (then remove them inside {a['browser']})")
             elif a["type"] == "policy":
                 say(f"  sudoedit {a['path']}   (remove from ExtensionSettings: {', '.join(a['ids'])})")
+            elif a["type"] == "left":
+                say(f"  {' '.join(a['paths'])}   (changed since the move, so left alone; edit by hand to take the {a['browser']} extensions out)")
             elif a["type"] == "theme":
                 say(f"  rm -rf ~/.config/omarchy/themes/{a['slug']}")
             elif a["type"] == "default" and a.get("previous"):

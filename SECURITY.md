@@ -77,6 +77,11 @@ with a warning:
     the system file does not exist yet, it is started from the one shipped
     beside the browser. A policy file that cannot be parsed is left alone.
 
+  These files are written with `sudo /usr/bin/install`; nothing from the
+  plugin or the setup runs as root. What each file held before is saved, and
+  `omamove undo` puts it back byte for byte, or removes the file if it was not
+  there. A file that has been edited since the move is left alone and named.
+
   A setup can therefore make your browser install any extension from its
   official store; the names are shown before you choose Apply. Only ids and
   names are read from the sending browser's profile.
