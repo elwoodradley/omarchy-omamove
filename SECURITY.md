@@ -39,7 +39,7 @@ does not.
   what they were. If you already have your own rule for that port, omamove
   adds nothing and removes nothing. A rule left by a pairing that was killed
   outright (`kill -9`, power loss) is recognised by its comment and removed
-  by the next pairing; `sudo ufw delete allow 47800/tcp` removes it by hand.
+  by the next pairing; `sudo ufw delete allow 47800/tcp comment 'omamove pairing'` removes it by hand.
 - Finding the new computer means trying to connect to that port on the
   addresses of your own local network and, if you use Tailscale, of your own
   online Tailscale computers. Nothing is broadcast and no server

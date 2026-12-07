@@ -429,7 +429,7 @@ def cmd_receive(a):
                 try:
                     if not pair.close_firewall(opened):
                         warn(f"the firewall could not be put back the way it was. Check it with: sudo ufw status"
-                             + (f"\n  and remove the pairing rule with: sudo ufw delete allow {pair.PORT}/tcp" if opened["added"] else ""))
+                             + (f"\n  and remove the pairing rule with: sudo ufw delete allow {pair.PORT}/tcp comment '{pair.RULE_COMMENT}'" if opened["added"] else ""))
                 finally:
                     _restore_stops(stopped)
             bundle, sender_facts = got["bundle"], got["facts"]

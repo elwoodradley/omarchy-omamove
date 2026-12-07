@@ -327,6 +327,12 @@ class Setup(unittest.TestCase):
             pair.unpack(many, dest, max_members=50)                        # entries that would be skipped count too
         self.assertFalse(dest.exists())
         self.assertTrue((pair.unpack(bomb, dest) / "files/home/big").is_file())
+        real, pair._free_bytes = pair._free_bytes, lambda path: pair.DISK_MARGIN_BYTES + 1024
+        try:
+            with self.assertRaises(util.Fail):
+                pair.unpack(bomb, Path(tempfile.mkdtemp(dir=TMP)) / "full")   # would eat into the last of the disk
+        finally:
+            pair._free_bytes = real
 
     def test_firewall_rules_that_are_not_ours_are_left_alone(self):
         port, mine = pair.PORT, f"ufw allow {pair.PORT}/tcp comment 'omamove pairing'"
@@ -343,6 +349,7 @@ class Setup(unittest.TestCase):
             if cmd[1] == "allow":
                 state["rules"].append(mine)
             elif cmd[1] == "delete" and state["delete_works"]:
+                self.assertEqual(cmd, ["ufw", "delete", "allow", f"{port}/tcp", "comment", "omamove pairing"])   # exact rule, never by port alone
                 state["rules"] = [r for r in state["rules"] if r != mine]
             return 0, ""
         real, pair._sudo = pair._sudo, fake
@@ -365,6 +372,11 @@ class Setup(unittest.TestCase):
             opened = pair.open_firewall()
             self.assertTrue(pair.close_firewall(opened))
             self.assertEqual(state["rules"], other)
+
+            opened = pair.open_firewall()                                  # the person adds their own rule while we wait
+            state["rules"].append(f"ufw allow {port}/tcp")
+            self.assertFalse(pair.close_firewall(opened))                  # ours is gone, theirs stays, and the change is reported
+            self.assertEqual(state["rules"], other + [f"ufw allow {port}/tcp"])
 
             state["rules"], state["delete_works"] = list(other), False     # cleanup fails: reported, not ignored
             opened = pair.open_firewall()

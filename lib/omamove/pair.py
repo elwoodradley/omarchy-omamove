@@ -372,7 +372,9 @@ def close_firewall(state):
     if not state:
         return True
     if state["added"]:
-        _sudo(["ufw", "delete", "allow", f"{PORT}/tcp"])
+        # Named with its comment, ufw removes only the exact rule this plugin added: a rule for the same
+        # port that the person made meanwhile (without that comment) does not match and is left in place.
+        _sudo(["ufw", "delete", "allow", f"{PORT}/tcp", "comment", RULE_COMMENT])
     after = firewall_rules()
     return after is not None and sorted(after) == sorted(state["keep"])
 
@@ -400,6 +402,20 @@ def pack(manifest, files, out):
 
 MAX_MEMBERS = 20000
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
+
+
+DISK_MARGIN_BYTES = 256 * 1024 * 1024         # never unpack into the last of the disk
+
+
+def _free_bytes(path):
+    import shutil
+    probe = Path(path)
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        return shutil.disk_usage(probe).free
+    except OSError:
+        return 0
 
 
 class _Budget:
@@ -434,6 +450,8 @@ def unpack(bundle, dest, max_members=None, max_bytes=None):
                 if count > max_members:
                     raise Fail("that setup has too many files")
                 if (m.name in ("setup.json", "files", "base") or m.name.startswith(("files/", "base/"))) and (m.isfile() or m.isdir()):
+                    if m.isfile() and m.size + DISK_MARGIN_BYTES > _free_bytes(dest):
+                        raise Fail("there is not enough free disk space to unpack that setup")
                     tar.extract(m, dest, filter="data")
     except Fail:
         import shutil
