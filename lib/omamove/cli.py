@@ -145,12 +145,20 @@ def cmd_send(a):
 
     say("\n  Looking for the new computer…")
     host = pair.find(fp, a.host)
+    if not host and not a.host and interactive():
+        say("  It was not found automatically. That is normal when the two computers are on different networks.")
+        say("  The new computer shows its address under the code.")
+        addr = ask("Address of the new computer:", "192.168.1.20")
+        if addr:
+            a.host = addr
+            host = pair.find(fp, addr)
     if not host:
         raise Fail("No computer showing that code was found" + (f" at {clean(a.host, 80)}." if a.host else " on this network.") + "\n"
                    "  · Is the new computer still showing the code? It stops waiting after 15 minutes.\n"
                    "  · Is every character right? Type it again.\n"
-                   "  · Are both on the same Wi-Fi or cable network? If not (Tailscale, a guest network), "
-                   "give the new computer's address: omamove send --host <address>")
+                   "  · Is the address right? The new computer shows it under the code.\n"
+                   "  · On a guest or public Wi-Fi, computers often cannot reach each other. Use your own network, "
+                   "or carry the setup in a file: omamove send --file setup.tar.gz")
     with tempfile.TemporaryDirectory(dir=util.DATA_DIR / "tmp") as tmp:
         bundle = pair.pack(manifest, files, Path(tmp) / "setup.tar.gz")
         got = pair.send(host, fp, secret, bundle, me, facts.collect(local), progress("Sending…"))
@@ -226,6 +234,9 @@ def cmd_receive(a):
             try:
                 show_code(pair.show_code(fp, secret))
                 say("  On your other computer, open omamove, choose Send this setup, and type this code.")
+                mine = pair.my_addresses()
+                if mine:
+                    say(paint(f"  If it asks for this computer's address: {' or '.join(mine)}", "dim"))
                 say(paint("  Waiting… it stops by itself after 15 minutes. Ctrl+C cancels.", "dim"))
                 got = pair.receive(work, cert, key, secret, me, facts.collect(local), progress("Receiving…"))
             except KeyboardInterrupt:

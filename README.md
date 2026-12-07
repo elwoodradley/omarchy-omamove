@@ -73,7 +73,8 @@ were added if you want those gone too.
 
 | Situation | Do this |
 |---|---|
-| The two computers are on different networks (Tailscale, for example) | `omamove send --host <address of the new computer>` |
+| Both computers are in your Tailscale network | Nothing extra: the sender also checks your own online Tailscale computers |
+| Different networks otherwise | The sender asks for the new computer's address, which is shown under the code (or `omamove send --host <address>`) |
 | No network at all | `omamove send --file setup.tar.gz`, carry the file over, then `omamove receive --file setup.tar.gz` |
 
 ### Options
@@ -107,7 +108,8 @@ See [SECURITY.md](SECURITY.md) for the full account. In short:
 - Config files are replaced whole. If the two computers run different Omarchy
   versions the summary says so; `omamove undo` is the way back.
 - Finding the new computer by itself works on one local network of up to about
-  4,000 addresses. Otherwise use `--host`.
+  4,000 addresses, and among your own Tailscale computers. Otherwise it asks
+  for the address.
 - IPv4 only.
 
 ## Tests

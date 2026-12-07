@@ -34,7 +34,8 @@ does not.
   it when pairing ends. If the process is killed the rule can be left behind:
   `sudo ufw delete allow 47800/tcp` removes it.
 - Finding the new computer means trying to connect to that port on the
-  addresses of your own local network. Nothing is broadcast and no server
+  addresses of your own local network and, if you use Tailscale, of your own
+  online Tailscale computers. Nothing is broadcast and no server
   outside your network is contacted.
 
 ## What a received setup can and cannot do

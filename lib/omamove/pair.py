@@ -22,6 +22,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -222,9 +223,46 @@ def lan_hosts():
     return [h for h in dict.fromkeys(hosts) if h not in mine][:8192]
 
 
+def tailnet_hosts():
+    """Your own other computers that are online in Tailscale, if this one uses it. Read from the local daemon."""
+    if not util.have("tailscale"):
+        return []
+    code, out, _ = run(["tailscale", "status", "--json"], timeout=10)
+    try:
+        st = json.loads(out) if code == 0 else {}
+        me = (st.get("Self") or {}).get("UserID")
+        peers = (st.get("Peer") or {}).values()
+    except (ValueError, AttributeError):
+        return []
+    hosts = []
+    for p in peers:
+        if not isinstance(p, dict) or not p.get("Online") or p.get("UserID") != me or p.get("OS") != "linux":
+            continue
+        for a in p.get("TailscaleIPs") or []:
+            if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", str(a)):
+                hosts.append(a)
+    return hosts[:256]
+
+
+def my_addresses():
+    """This computer's own addresses, to show next to the code in case the sender has to be told one."""
+    code, out, _ = run(["ip", "-j", "-4", "addr"], timeout=10)
+    try:
+        links = json.loads(out) if code == 0 else []
+    except ValueError:
+        return []
+    found = []
+    for link in links if isinstance(links, list) else []:
+        name = str(link.get("ifname", ""))
+        if name == "lo" or name.startswith(("docker", "veth", "br-", "virbr")):
+            continue
+        found += [a["local"] for a in link.get("addr_info") or [] if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", str(a.get("local", "")))]
+    return found[:4]
+
+
 def _open(host):
     try:
-        with socket.create_connection((host, PORT), timeout=0.6):
+        with socket.create_connection((host, PORT), timeout=1.5):
             return host
     except OSError:
         return None
@@ -236,7 +274,7 @@ def find(fp, host=None):
         candidates = [host]
     else:
         with ThreadPoolExecutor(max_workers=256) as pool:
-            candidates = [h for h in pool.map(_open, lan_hosts()) if h]
+            candidates = [h for h in pool.map(_open, list(dict.fromkeys(tailnet_hosts() + lan_hosts()))) if h]
     for h in candidates:
         tls = _connect(h, fp)
         if tls:
