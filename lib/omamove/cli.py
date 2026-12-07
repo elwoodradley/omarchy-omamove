@@ -361,6 +361,28 @@ def cmd_review(a):
     return 0
 
 
+def _stop_cleanly():
+    """Turn a closed terminal or a kill into the same thing as Ctrl+C, so `finally` blocks run. Returns the old handlers."""
+    import signal
+
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    return {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGHUP)}
+
+
+def _ignore_stops(old):
+    import signal
+    for sig in list(old) + [signal.SIGINT]:
+        old.setdefault(sig, signal.getsignal(sig))
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def _restore_stops(old):
+    import signal
+    for sig, handler in old.items():
+        signal.signal(sig, handler)
+
+
 def cmd_receive(a):
     local = capture.Local()
     me = util.machine_name()
@@ -382,15 +404,17 @@ def cmd_receive(a):
         else:
             cert, key, fp = pair.new_identity(work)
             secret = pair.new_secret()
-            opened = False
+            opened = None
             if pair.firewall_active():
                 say("\n  Your password is needed to let the other computer connect, and later to install apps.")
                 if call(["sudo", "-v"]) != 0:
                     raise Fail("cancelled; nothing was changed")
-                opened = pair.open_firewall()
-                if not opened:
-                    warn("could not open the firewall for pairing; the other computer may not be able to connect")
+            stopped = _stop_cleanly()                     # a closed window or a kill still runs the cleanup below
             try:
+                if pair.firewall_active():
+                    opened = pair.open_firewall()
+                    if opened is None:
+                        warn("could not open the firewall for pairing; the other computer may not be able to connect")
                 show_code(pair.show_code(fp, secret))
                 say("  On your other computer, open omamove, choose Send this setup, and type this code.")
                 mine = pair.my_addresses()
@@ -401,8 +425,13 @@ def cmd_receive(a):
             except KeyboardInterrupt:
                 raise Fail("cancelled; nothing was changed")
             finally:
-                if opened:
-                    pair.close_firewall()
+                _ignore_stops(stopped)                    # nothing may interrupt putting the firewall back
+                try:
+                    if not pair.close_firewall(opened):
+                        warn(f"the firewall could not be put back the way it was. Check it with: sudo ufw status"
+                             + (f"\n  and remove the pairing rule with: sudo ufw delete allow {pair.PORT}/tcp" if opened["added"] else ""))
+                finally:
+                    _restore_stops(stopped)
             bundle, sender_facts = got["bundle"], got["facts"]
 
         src = pair.unpack(bundle, work / "setup")

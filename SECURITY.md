@@ -29,10 +29,17 @@ does not.
     nothing without it, and ends the pairing after three wrong tries, so
     guessing succeeds with a chance of about 3 in a million.
 - The listener is bound only while the code is on screen, accepts one setup of
-  at most 512 MiB, and closes. On Omarchy the firewall blocks incoming
-  connections, so `receive` adds one `ufw` rule for TCP port 47800 and deletes
-  it when pairing ends. If the process is killed the rule can be left behind:
-  `sudo ufw delete allow 47800/tcp` removes it.
+  at most 512 MiB, and closes. The setup is unpacked as a stream with a budget
+  of 20,000 entries and 1 GiB expanded; passing either stops the unpacking and
+  removes what was extracted.
+- On Omarchy the firewall blocks incoming connections, so `receive` adds one
+  `ufw` rule for TCP port 47800, marked with the comment `omamove pairing`,
+  and deletes it when pairing ends, including on Ctrl+C, a closed window or a
+  kill. Afterwards it reads the rules back and warns if they are not exactly
+  what they were. If you already have your own rule for that port, omamove
+  adds nothing and removes nothing. A rule left by a pairing that was killed
+  outright (`kill -9`, power loss) is recognised by its comment and removed
+  by the next pairing; `sudo ufw delete allow 47800/tcp` removes it by hand.
 - Finding the new computer means trying to connect to that port on the
   addresses of your own local network and, if you use Tailscale, of your own
   online Tailscale computers. Nothing is broadcast and no server

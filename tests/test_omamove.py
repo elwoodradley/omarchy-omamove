@@ -307,6 +307,72 @@ class Setup(unittest.TestCase):
         with self.assertRaises(util.Fail):
             pair.unpack(Path(TMP) / "nope.tar.gz", dest)
 
+    def test_unpack_stops_at_its_budgets_while_reading(self):
+        def bundle(name, entries):
+            b = Path(TMP) / name
+            with tarfile.open(b, "w:gz") as tar:
+                for n, size in entries:
+                    ti = tarfile.TarInfo(n)
+                    ti.size = size
+                    tar.addfile(ti, io.BytesIO(b"\0" * size))
+            return b
+        bomb = bundle("bomb.tar.gz", [("setup.json", 2), ("files/home/big", 8 * 1024 * 1024)])
+        self.assertLess(bomb.stat().st_size, 64 * 1024)                    # tiny on the wire, large once expanded
+        dest = Path(tempfile.mkdtemp(dir=TMP)) / "out"
+        with self.assertRaises(util.Fail):
+            pair.unpack(bomb, dest, max_bytes=1024 * 1024)
+        self.assertFalse(dest.exists())                                    # nothing half-extracted is left behind
+        many = bundle("many.tar.gz", [("setup.json", 2)] + [(f"other/{i}", 0) for i in range(60)])
+        with self.assertRaises(util.Fail):
+            pair.unpack(many, dest, max_members=50)                        # entries that would be skipped count too
+        self.assertFalse(dest.exists())
+        self.assertTrue((pair.unpack(bomb, dest) / "files/home/big").is_file())
+
+    def test_firewall_rules_that_are_not_ours_are_left_alone(self):
+        port, mine = pair.PORT, f"ufw allow {pair.PORT}/tcp comment 'omamove pairing'"
+        other = ["ufw allow 22/tcp", f"ufw allow 1{port}/tcp", "ufw limit 53317/udp comment 'LocalSend'"]
+        self.assertEqual(pair.sort_rules(other + [mine]), ([mine], []))
+        self.assertEqual(pair.sort_rules(other + [f"ufw allow from 10.0.0.0/8 to any port {port} proto tcp"])[1],
+                         [f"ufw allow from 10.0.0.0/8 to any port {port} proto tcp"])
+        state = {"rules": list(other), "ran": [], "delete_works": True}
+
+        def fake(cmd, timeout=60):
+            state["ran"].append(cmd)
+            if cmd[:3] == ["ufw", "show", "added"]:
+                return 0, "Added user rules (see 'ufw status' for running firewall):\n" + "\n".join(state["rules"]) + "\n"
+            if cmd[1] == "allow":
+                state["rules"].append(mine)
+            elif cmd[1] == "delete" and state["delete_works"]:
+                state["rules"] = [r for r in state["rules"] if r != mine]
+            return 0, ""
+        real, pair._sudo = pair._sudo, fake
+        try:
+            opened = pair.open_firewall()                                  # the ordinary case: add, remove, verified
+            self.assertTrue(opened["added"])
+            self.assertIn(mine, state["rules"])
+            self.assertTrue(pair.close_firewall(opened))
+            self.assertEqual(state["rules"], other)
+
+            state["rules"] = other + [f"ufw allow {port}/tcp"]             # the person's own rule for the same port
+            state["ran"].clear()
+            opened = pair.open_firewall()
+            self.assertFalse(opened["added"])
+            self.assertTrue(pair.close_firewall(opened))
+            self.assertEqual(state["rules"], other + [f"ufw allow {port}/tcp"])
+            self.assertFalse(any(c[1] in ("allow", "delete") for c in state["ran"]))
+
+            state["rules"] = other + [mine]                                # left behind by a pairing that was killed
+            opened = pair.open_firewall()
+            self.assertTrue(pair.close_firewall(opened))
+            self.assertEqual(state["rules"], other)
+
+            state["rules"], state["delete_works"] = list(other), False     # cleanup fails: reported, not ignored
+            opened = pair.open_firewall()
+            self.assertFalse(pair.close_firewall(opened))
+            self.assertTrue(pair.close_firewall(None))
+        finally:
+            pair._sudo = real
+
 
 class Browsers(unittest.TestCase):
     def test_only_store_extensions_the_person_installed_are_listed(self):

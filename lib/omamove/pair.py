@@ -320,18 +320,61 @@ def send(host, fp, secret, bundle, my_name, my_facts, progress=None):
 
 # ------------------------------------------------------------------ firewall
 
+RULE_COMMENT = "omamove pairing"
+
+
 def firewall_active():
     return (not os.environ.get("OMAMOVE_NO_FIREWALL") and util.have("ufw")
             and run(["systemctl", "is-active", "ufw"])[1].strip() == "active")
 
 
+def _sudo(cmd, timeout=60):
+    """Run a fixed system command as root. Uses the password already given; asks again in the terminal if it has lapsed."""
+    code, out, _ = run(["sudo", "-n"] + cmd, timeout=timeout)
+    if code != 0 and util.call(["sudo", "-v"]) == 0:
+        code, out, _ = run(["sudo", "-n"] + cmd, timeout=timeout)
+    return code, out
+
+
+def firewall_rules():
+    """The rules the person has added, one per line, or None when they cannot be read."""
+    code, out = _sudo(["ufw", "show", "added"])
+    return [line.strip() for line in out.splitlines() if line.strip().startswith("ufw ")] if code == 0 else None
+
+
+def sort_rules(rules, port=None):
+    """(rules this plugin added for pairing, other rules that name the pairing port)."""
+    port = PORT if port is None else port
+    ours = [r for r in rules if RULE_COMMENT in r]
+    theirs = [r for r in rules if RULE_COMMENT not in r and re.search(rf"(?<![0-9]){port}(?![0-9])", r)]
+    return ours, theirs
+
+
 def open_firewall():
-    """Let the sender in while we wait. Omarchy's firewall blocks incoming connections otherwise."""
-    return run(["sudo", "ufw", "allow", f"{PORT}/tcp", "comment", "omamove pairing"], timeout=60)[0] == 0
+    """Let the sender in while we wait. Returns what close_firewall needs, or None if nothing was opened.
+
+    A rule for the pairing port that the person made themselves is never touched: then nothing is added
+    and nothing will be removed. A rule left behind by an earlier pairing that was killed is ours, by its
+    comment, and is cleaned up with this one."""
+    before = firewall_rules()
+    if before is None:
+        return None
+    ours, theirs = sort_rules(before)
+    if theirs:
+        return {"added": False, "keep": before}
+    if not ours and _sudo(["ufw", "allow", f"{PORT}/tcp", "comment", RULE_COMMENT])[0] != 0:
+        return None
+    return {"added": True, "keep": [r for r in before if r not in ours]}
 
 
-def close_firewall():
-    return run(["sudo", "ufw", "delete", "allow", f"{PORT}/tcp"], timeout=60)[0] == 0
+def close_firewall(state):
+    """Remove the pairing rule if it is ours, then check the rules are what they were. True when they are."""
+    if not state:
+        return True
+    if state["added"]:
+        _sudo(["ufw", "delete", "allow", f"{PORT}/tcp"])
+    after = firewall_rules()
+    return after is not None and sorted(after) == sorted(state["keep"])
 
 
 # -------------------------------------------------------------------- bundle
@@ -355,15 +398,47 @@ def pack(manifest, files, out):
     return out
 
 
-def unpack(bundle, dest):
-    """Extract a setup into `dest`. Only setup.json and plain files and folders under files/ and base/ come out."""
+MAX_MEMBERS = 20000
+MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
+
+
+class _Budget:
+    """Reads the uncompressed stream and stops once it has given out more than the budget, so a small
+    file that expands enormously cannot fill memory or the disk."""
+
+    def __init__(self, raw, limit):
+        self.raw, self.left = raw, limit
+
+    def read(self, n=-1):
+        data = self.raw.read(min(n, 1 << 20) if n and n > 0 else 1 << 20)
+        self.left -= len(data)
+        if self.left < 0:
+            raise Fail("that setup is larger than omamove accepts")
+        return data
+
+
+def unpack(bundle, dest, max_members=None, max_bytes=None):
+    """Extract a setup into `dest`. Only setup.json and plain files and folders under files/ and base/ come out.
+
+    The archive is read as a stream: the number of entries and the expanded size are counted as it goes,
+    and extraction stops the moment either budget is passed."""
+    import gzip
+    max_members = MAX_MEMBERS if max_members is None else max_members
+    max_bytes = MAX_EXPANDED_BYTES if max_bytes is None else max_bytes
+    dest = Path(dest)
+    count = 0
     try:
-        with tarfile.open(bundle, "r:gz") as tar:
-            members = [m for m in tar.getmembers() if (m.name in ("setup.json", "files", "base") or m.name.startswith(("files/", "base/")))
-                       and (m.isfile() or m.isdir())]
-            if len(members) > 50000:
-                raise Fail("that setup has too many files")
-            tar.extractall(dest, members=members, filter="data")
+        with gzip.open(bundle, "rb") as raw, tarfile.open(fileobj=_Budget(raw, max_bytes), mode="r|") as tar:
+            for m in tar:
+                count += 1
+                if count > max_members:
+                    raise Fail("that setup has too many files")
+                if (m.name in ("setup.json", "files", "base") or m.name.startswith(("files/", "base/"))) and (m.isfile() or m.isdir()):
+                    tar.extract(m, dest, filter="data")
+    except Fail:
+        import shutil
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
     except (tarfile.TarError, OSError, EOFError) as e:
         raise Fail(f"that file is not an omamove setup: {util.clean(e, 120)}")
-    return Path(dest)
+    return dest
